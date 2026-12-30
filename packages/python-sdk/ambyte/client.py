@@ -226,8 +226,7 @@ class AmbyteClient:
 			if not items:
 				break
 
-			for item in items:
-				yield item
+			yield from items
 
 			# Check if we have reached the last page
 			total_pages = data.get('pages', 0)

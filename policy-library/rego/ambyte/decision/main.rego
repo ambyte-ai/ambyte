@@ -22,6 +22,8 @@ allow if {
 }
 
 # The target policy is retrieved from the generated data.json bundle.
+# It only exists at runtime, so Regal cannot resolve it statically.
+# regal ignore:unresolved-reference
 target_policy := data.ambyte.policies[input.resource_urn]
 
 # ==============================================================================
@@ -39,7 +41,7 @@ deny contains msg if {
 deny contains msg if {
 	rule := target_policy.geofencing
 	rule.is_global_ban == false
-	not get_context_val(["region", "geo", "location", "country"])
+	not context_val(["region", "geo", "location", "country"])
 	count(rule.allowed_regions) + count(rule.blocked_regions) > 0
 	msg := "Context missing 'region' attribute required for geofencing."
 }
@@ -47,7 +49,7 @@ deny contains msg if {
 # Explicitly Blocked
 deny contains msg if {
 	rule := target_policy.geofencing
-	region := upper(get_context_val(["region", "geo", "location", "country"]))
+	region := upper(context_val(["region", "geo", "location", "country"]))
 	region in rule.blocked_regions
 	msg := sprintf("Region '%s' is explicitly blocked.", [region])
 }
@@ -56,7 +58,7 @@ deny contains msg if {
 deny contains msg if {
 	rule := target_policy.geofencing
 	count(rule.allowed_regions) > 0
-	region := upper(get_context_val(["region", "geo", "location", "country"]))
+	region := upper(context_val(["region", "geo", "location", "country"]))
 	not region in rule.allowed_regions
 	msg := sprintf("Region '%s' is not in the allowed list.", [region])
 }
@@ -68,15 +70,15 @@ deny contains msg if {
 # Missing Context (Fail Closed)
 deny contains msg if {
 	rule := target_policy.purpose
-	not get_context_val(["purpose", "intent", "usage"])
 	count(rule.allowed_purposes) + count(rule.denied_purposes) > 0
+	not context_val(["purpose", "intent", "usage"])
 	msg := "Context missing 'purpose' attribute."
 }
 
 # Explicitly Denied
 deny contains msg if {
 	rule := target_policy.purpose
-	purpose := upper(get_context_val(["purpose", "intent", "usage"]))
+	purpose := upper(context_val(["purpose", "intent", "usage"]))
 	purpose in rule.denied_purposes
 	msg := sprintf("Purpose '%s' is forbidden.", [purpose])
 }
@@ -85,7 +87,7 @@ deny contains msg if {
 deny contains msg if {
 	rule := target_policy.purpose
 	count(rule.allowed_purposes) > 0
-	purpose := upper(get_context_val(["purpose", "intent", "usage"]))
+	purpose := upper(context_val(["purpose", "intent", "usage"]))
 	not purpose in rule.allowed_purposes
 	msg := sprintf("Purpose '%s' is not explicitly allowed.", [purpose])
 }
@@ -119,9 +121,6 @@ deny contains msg if {
 	msg := "RAG/Retrieval usage is prohibited by policy."
 }
 
-is_rag_action(act) if contains(act, "rag")
-is_rag_action(act) if contains(act, "retrieval")
-
 # ==============================================================================
 # 4. RETENTION (Time)
 # ==============================================================================
@@ -129,21 +128,21 @@ is_rag_action(act) if contains(act, "retrieval")
 deny contains msg if {
 	rule := target_policy.retention
 	rule.is_indefinite == false
-	
-	created_at := get_context_val(["created_at", "creation_date", "date"])
+
+	created_at := context_val(["created_at", "creation_date", "date"])
 	created_at != null
-	
+
 	# Parse ISO8601 string to nanoseconds and calculate age
 	created_ns := time.parse_rfc3339_ns(created_at)
 	age_ns := time.now_ns() - created_ns
 	max_ns := rule.max_seconds * 1000000000
-	
+
 	age_ns > max_ns
-	
+
 	# Calculate days for human-readable error message
-	age_days := round(age_ns / (1000000000 * 60 * 60 * 24))
-	max_days := round(max_ns / (1000000000 * 60 * 60 * 24))
-	
+	age_days := round(age_ns / (((1000000000 * 60) * 60) * 24))
+	max_days := round(max_ns / (((1000000000 * 60) * 60) * 24))
+
 	msg := sprintf("Data expired. Age %vd > Limit %vd.", [age_days, max_days])
 }
 
@@ -154,28 +153,32 @@ deny contains msg if {
 deny contains msg if {
 	rule := target_policy.privacy
 	rule.method != "UNSPECIFIED"
-	
-	fmt := lower(get_context_val(["output_format", "mode", "format"]))
+
+	fmt := lower(context_val(["output_format", "mode", "format"]))
 	is_raw_format(fmt)
-	
+
 	msg := sprintf("Access Denied: Policy requires '%s', but '%s' output was requested.", [rule.method, fmt])
 }
 
-is_raw_format(fmt) if fmt == "raw"
-is_raw_format(fmt) if fmt == "cleartext"
-is_raw_format(fmt) if fmt == "unmasked"
-is_raw_format(fmt) if fmt == "decrypt"
-
-
 # ==============================================================================
-# UTILITY HELPER
+# UTILITY HELPERS
 # ==============================================================================
+
+is_rag_action(act) if contains(act, "rag")
+is_rag_action(act) if contains(act, "retrieval")
+
+is_raw_format("raw")
+
+is_raw_format("cleartext")
+
+is_raw_format("unmasked")
+
+is_raw_format("decrypt")
 
 # Helper to find a value in input.context using case-insensitive keys.
 # Matches Python's `_get_context_val` heuristic.
-get_context_val(keys) := val if {
+context_val(keys) := val if {
 	some k in keys
-	some ctx_k, v in input.context
+	some ctx_k, val in input.context
 	lower(ctx_k) == lower(k)
-	val := v
 }

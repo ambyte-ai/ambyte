@@ -4,7 +4,8 @@ Decouples ingestion latency from database/signing operations.
 """
 
 import logging
-from typing import Any, Sequence, Union
+from collections.abc import Sequence
+from typing import Any, Union
 from uuid import UUID
 
 from ambyte_schemas.models.audit import AuditLogEntry
