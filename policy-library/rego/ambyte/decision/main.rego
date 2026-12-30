@@ -16,8 +16,9 @@ import rego.v1
 # By default, we deny access unless explicitly allowed.
 default allow := false
 
-# Access is allowed if no denying constraints are triggered.
+# Access is allowed if the resource has a policy and no denying constraints are triggered.
 allow if {
+	target_policy
 	count(deny) == 0
 }
 
@@ -25,6 +26,15 @@ allow if {
 # It only exists at runtime, so Regal cannot resolve it statically.
 # regal ignore:unresolved-reference
 target_policy := data.ambyte.policies[input.resource_urn]
+
+# Unknown Resource (Fail Closed)
+# Known resources without constraints still have an entry in the bundle, so a
+# missing entry means the URN is absent, mistyped or was never compiled.
+deny contains msg if {
+	not target_policy
+	urn := object.get(input, "resource_urn", "")
+	msg := sprintf("No policy found for resource '%v'.", [urn])
+}
 
 # ==============================================================================
 # 1. GEOFENCING (Space)
@@ -175,10 +185,18 @@ is_raw_format("unmasked")
 
 is_raw_format("decrypt")
 
-# Helper to find a value in input.context using case-insensitive keys.
+# Finds a value in input.context using case-insensitive keys, returned as a string.
+# If several keys match, the earliest one in `keys` wins, and an exact-case match
+# beats other casings. If the winning value is empty, the result is undefined, so
+# callers treat it as missing instead of falling back to a lower-priority key.
 # Matches Python's `_get_context_val` heuristic.
-context_val(keys) := val if {
-	some k in keys
-	some ctx_k, val in input.context
-	lower(ctx_k) == lower(k)
+context_val(keys) := sprintf("%v", [val]) if {
+	# Tuples sort by key priority, then exact match (false < true), then key name.
+	matches := {[i, ctx_k != k, ctx_k] |
+		some i, k in keys
+		some ctx_k, _ in input.context
+		lower(ctx_k) == lower(k)
+	}
+	val := input.context[min(matches)[2]]
+	not val in {null, false, 0, "", [], {}}
 }
