@@ -126,7 +126,7 @@ print(pub.public_bytes(encoding=serialization.Encoding.Raw, format=serialization
 
 # 6. Start Backend Services
 Write-Host "`n🚀 Starting database and core APIs..." -ForegroundColor Green
-docker compose -f docker-compose.prod.yml up -d db redis qdrant minio create-bucket api
+docker compose -f docker-compose.prod.yml up -d db redis qdrant rustfs create-bucket api
 
 # 7. Wait for API to be ready
 Write-Host "⏳ Waiting for database migrations and API to boot (this may take a moment)..." -ForegroundColor Yellow

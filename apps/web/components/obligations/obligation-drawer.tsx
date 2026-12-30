@@ -34,10 +34,10 @@ function getDocumentUrl(uri?: string) {
 		return uri;
 	}
 
-	// Convert s3://bucket/key to local MinIO HTTP URL
+	// Convert s3://bucket/key to local RustFS HTTP URL
 	if (uri.startsWith("s3://")) {
 		const path = uri.replace("s3://", "");
-		// Port 9000 is where MinIO serves files
+		// Port 9000 is where RustFS serves files
 		return `http://localhost:9000/${path}`;
 	}
 

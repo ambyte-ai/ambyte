@@ -73,12 +73,12 @@ services:
     environment:
       - AMBYTE_INGEST_QDRANT_URL=http://qdrant:6333
       - AMBYTE_INGEST_REDIS_JOB_STORE_URL=redis://redis:6379/0
-      - AMBYTE_INGEST_S3_ENDPOINT_URL=http://minio:9000
+      - AMBYTE_INGEST_S3_ENDPOINT_URL=http://rustfs:9000
       - AMBYTE_INGEST_CONTROL_PLANE_URL=http://api:8000
     depends_on:
       redis:
         condition: service_healthy
-      minio:
+      rustfs:
         condition: service_healthy
     networks:
       - ambyte-net
@@ -93,12 +93,12 @@ services:
     environment:
       - AMBYTE_INGEST_QDRANT_URL=http://qdrant:6333
       - AMBYTE_INGEST_REDIS_JOB_STORE_URL=redis://redis:6379/0
-      - AMBYTE_INGEST_S3_ENDPOINT_URL=http://minio:9000
+      - AMBYTE_INGEST_S3_ENDPOINT_URL=http://rustfs:9000
       - AMBYTE_INGEST_CONTROL_PLANE_URL=http://api:8000
     depends_on:
       - qdrant
       - redis
-      - minio
+      - rustfs
       - api
     networks:
       - ambyte-net
@@ -166,45 +166,50 @@ services:
     networks:
       - ambyte-net
 
-  minio:
-    image: minio/minio:latest
+  rustfs:
+    image: rustfs/rustfs:1.1.0
     restart: unless-stopped
     ports:
       - "9000:9000" # REQUIRED: UI browser directly requests PDFs from localhost:9000
-    env_file:
-      - .env
     environment:
-      # Map .env AWS keys to MinIO's required auth variables
-      - MINIO_ROOT_USER=${AWS_ACCESS_KEY_ID:-minioadmin}
-      - MINIO_ROOT_PASSWORD=${AWS_SECRET_ACCESS_KEY:-minioadmin}
+      # Map .env AWS keys to RustFS's required auth variables
+      - RUSTFS_ACCESS_KEY=${AWS_ACCESS_KEY_ID:-rustfsadmin}
+      - RUSTFS_SECRET_KEY=${AWS_SECRET_ACCESS_KEY:-rustfsadmin}
+      - RUSTFS_CONSOLE_ENABLE=false
+      - RUSTFS_OBS_LOG_DIRECTORY= # Empty = log to stdout instead of files
     volumes:
-      - ambyte_minio_data:/data
+      - ambyte_rustfs_data:/data
     networks:
       - ambyte-net
-    command: server /data --console-address ":9001"
+    logging: *default-logging
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      test: ["CMD", "curl", "-f", "http://localhost:9000/health/ready"]
       interval: 10s
       timeout: 5s
       retries: 5
 
+  # One-off job to create the bucket, using the `rc` client bundled in the RustFS image
   create-bucket:
-    image: minio/mc
+    image: rustfs/rustfs:1.1.0
     depends_on:
-      minio:
+      rustfs:
         condition: service_healthy
     networks:
       - ambyte-net
-    entrypoint: >
-      /bin/sh -c "
-      /usr/bin/mc alias set myminio http://minio:9000 ${AWS_ACCESS_KEY_ID:-minioadmin} ${AWS_SECRET_ACCESS_KEY:-minioadmin};
-      /usr/bin/mc mb myminio/${AMBYTE_INGEST_S3_BUCKET_NAME:-ambyte-raw} --ignore-existing;
-      /usr/bin/mc anonymous set download myminio/${AMBYTE_INGEST_S3_BUCKET_NAME:-ambyte-raw};
-      exit 0;
-      "
+    environment:
+      - STORE_ACCESS_KEY=${AWS_ACCESS_KEY_ID:-rustfsadmin}
+      - STORE_SECRET_KEY=${AWS_SECRET_ACCESS_KEY:-rustfsadmin}
+      - BUCKET=${AMBYTE_INGEST_S3_BUCKET_NAME:-ambyte-raw}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -e
+        rc alias set store http://rustfs:9000 "$$STORE_ACCESS_KEY" "$$STORE_SECRET_KEY"
+        rc bucket create "store/$$BUCKET" --ignore-existing
+        rc bucket anonymous set download "store/$$BUCKET"
 
 volumes:
   ambyte_pg_data:
   ambyte_redis_data:
   ambyte_qdrant_data:
-  ambyte_minio_data:
+  ambyte_rustfs_data:

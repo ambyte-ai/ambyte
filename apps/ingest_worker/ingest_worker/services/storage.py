@@ -11,7 +11,7 @@ logger = logging.getLogger(__name__)
 
 class BlobStorageService:
 	"""
-	Adapter for Object Storage (S3 / MinIO).
+	Adapter for Object Storage (S3 / RustFS).
 	Abstracts boto3 interactions and handles async offloading.
 	"""
 
@@ -23,7 +23,7 @@ class BlobStorageService:
 	def initialize(self):
 		"""
 		Initializes the Boto3 client.
-		Detects if we are running locally (MinIO) or in Cloud (AWS) based on S3_ENDPOINT_URL.
+		Detects if we are running locally (RustFS) or in Cloud (AWS) based on S3_ENDPOINT_URL.
 		"""
 		try:
 			# Common config
@@ -32,13 +32,13 @@ class BlobStorageService:
 				'region_name': self.region,
 			}
 
-			# If an endpoint URL is provided (e.g. http://minio:9000), use it.
-			# This is the switch between Real AWS and Local MinIO.
+			# If an endpoint URL is provided (e.g. http://rustfs:9000), use it.
+			# This is the switch between Real AWS and Local RustFS.
 			if settings.S3_ENDPOINT_URL:
 				logger.info(f'Initializing Object Storage with Custom Endpoint: {settings.S3_ENDPOINT_URL}')
 				config['endpoint_url'] = settings.S3_ENDPOINT_URL
 
-				# For MinIO, we usually need signature version v4 explicitly
+				# For RustFS, we usually need signature version v4 explicitly
 				from botocore.client import Config
 
 				config['config'] = Config(signature_version='s3v4')

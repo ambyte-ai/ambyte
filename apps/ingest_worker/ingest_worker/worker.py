@@ -181,7 +181,7 @@ async def startup(ctx: dict):
 	# Initialize Redis Job Store connection
 	await job_store.initialize()
 
-	# Initialize Blob Storage (MinIO/S3)
+	# Initialize Blob Storage (RustFS/S3)
 	blob_storage.initialize()
 
 	# Initialize the Pipeline (Connects to Qdrant, verifies schemas)

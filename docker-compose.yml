@@ -70,12 +70,12 @@ services:
       - AMBYTE_INGEST_REDIS_JOB_STORE_URL=redis://redis:6379/0
       - AMBYTE_INGEST_VOYAGE_API_KEY=${VOYAGE_API_KEY}
       - AMBYTE_INGEST_OPENAI_API_KEY=${OPENAI_API_KEY}
-      # MinIO / S3 Configuration
-      - AMBYTE_INGEST_S3_ENDPOINT_URL=http://minio:9000
+      # RustFS / S3 Configuration
+      - AMBYTE_INGEST_S3_ENDPOINT_URL=http://rustfs:9000
       - AMBYTE_INGEST_S3_BUCKET_NAME=ambyte-raw
       # Boto3 standard credentials (auto-discovered by SDK)
-      - AWS_ACCESS_KEY_ID=minioadmin
-      - AWS_SECRET_ACCESS_KEY=minioadmin
+      - AWS_ACCESS_KEY_ID=rustfsadmin
+      - AWS_SECRET_ACCESS_KEY=rustfsadmin
       - AWS_DEFAULT_REGION=us-east-1
       # Control Plane Integration (required by shared config)
       - AMBYTE_INGEST_CONTROL_PLANE_URL=http://api:8000
@@ -83,7 +83,7 @@ services:
     depends_on:
       redis:
         condition: service_healthy
-      minio:
+      rustfs:
         condition: service_healthy
     command: uv run uvicorn ingest_worker.main:app --host 0.0.0.0 --port 8000
 
@@ -100,12 +100,12 @@ services:
       - AMBYTE_INGEST_REDIS_JOB_STORE_URL=redis://redis:6379/0
       - AMBYTE_INGEST_VOYAGE_API_KEY=${VOYAGE_API_KEY}
       - AMBYTE_INGEST_OPENAI_API_KEY=${OPENAI_API_KEY}
-      # MinIO / S3 Configuration
-      - AMBYTE_INGEST_S3_ENDPOINT_URL=http://minio:9000
+      # RustFS / S3 Configuration
+      - AMBYTE_INGEST_S3_ENDPOINT_URL=http://rustfs:9000
       - AMBYTE_INGEST_S3_BUCKET_NAME=ambyte-raw
       # Boto3 standard credentials (auto-discovered by SDK)
-      - AWS_ACCESS_KEY_ID=minioadmin
-      - AWS_SECRET_ACCESS_KEY=minioadmin
+      - AWS_ACCESS_KEY_ID=rustfsadmin
+      - AWS_SECRET_ACCESS_KEY=rustfsadmin
       - AWS_DEFAULT_REGION=us-east-1
       # Control Plane Integration
       - AMBYTE_INGEST_CONTROL_PLANE_URL=http://api:8000
@@ -113,7 +113,7 @@ services:
     depends_on:
       - qdrant
       - redis
-      - minio
+      - rustfs
       - api
     command: uv run arq ingest_worker.worker.WorkerSettings
 
@@ -159,39 +159,44 @@ services:
       - ambyte_qdrant_data:/qdrant/storage
 
   # ============================================================================
-  # OBJECT STORAGE (MinIO - S3 Compatible)
+  # OBJECT STORAGE (RustFS - S3 Compatible)
   # ============================================================================
-  minio:
-    image: minio/minio:latest
+  rustfs:
+    image: rustfs/rustfs:1.1.0
     restart: always
     ports:
       - "9000:9000" # API
-      - "9001:9001" # Console
+      - "9001:9001" # Console (http://localhost:9001/rustfs/console/)
     environment:
-      - MINIO_ROOT_USER=minioadmin
-      - MINIO_ROOT_PASSWORD=minioadmin
+      - RUSTFS_ACCESS_KEY=rustfsadmin
+      - RUSTFS_SECRET_KEY=rustfsadmin
+      - RUSTFS_OBS_LOG_DIRECTORY= # Empty = log to stdout instead of files
     volumes:
-      - ambyte_minio_data:/data
-    command: server /data --console-address ":9001"
+      - ambyte_rustfs_data:/data
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      test: ["CMD", "curl", "-f", "http://localhost:9000/health/ready"]
       interval: 5s
       timeout: 5s
       retries: 5
 
-  # One-off job to create the default bucket ('ambyte-raw') on startup
+  # One-off job to create the default bucket ('ambyte-raw') on startup.
+  # Uses the `rc` client bundled in the RustFS image.
   create-bucket:
-    image: minio/mc
+    image: rustfs/rustfs:1.1.0
     depends_on:
-      minio:
+      rustfs:
         condition: service_healthy
-    entrypoint: >
-      /bin/sh -c "
-      /usr/bin/mc alias set myminio http://minio:9000 minioadmin minioadmin;
-      /usr/bin/mc mb myminio/ambyte-raw --ignore-existing;
-      /usr/bin/mc anonymous set download myminio/ambyte-raw;
-      exit 0;
-      "
+    environment:
+      - STORE_ACCESS_KEY=rustfsadmin
+      - STORE_SECRET_KEY=rustfsadmin
+      - BUCKET=ambyte-raw
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -e
+        rc alias set store http://rustfs:9000 "$$STORE_ACCESS_KEY" "$$STORE_SECRET_KEY"
+        rc bucket create "store/$$BUCKET" --ignore-existing
+        rc bucket anonymous set download "store/$$BUCKET"
 
 # ============================================================================
   # FRONTEND (Next.js Dashboard)
@@ -221,4 +226,4 @@ volumes:
   ambyte_pg_data:
   ambyte_redis_data:
   ambyte_qdrant_data:
-  ambyte_minio_data:
+  ambyte_rustfs_data:

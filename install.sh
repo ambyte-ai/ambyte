@@ -105,7 +105,7 @@ fi
 # 6. Start Backend Services
 echo -e "\n🚀 Starting database and core APIs..."
 # We start everything except 'web' so Next.js build doesn't happen yet
-docker compose -f docker-compose.prod.yml up -d db redis qdrant minio create-bucket api
+docker compose -f docker-compose.prod.yml up -d db redis qdrant rustfs create-bucket api
 
 # 7. Wait for API to be ready (which means migrations are done)
 echo -e "⏳ Waiting for database migrations and API to boot (this may take a moment)..."
