@@ -34,8 +34,8 @@ services:
       - ambyte-net
     logging: *default-logging
     command: >
-      sh -c "uv run alembic upgrade head &&
-             uv run uvicorn src.main:app --host 0.0.0.0 --port 8000"
+      sh -c "alembic upgrade head &&
+             exec uvicorn src.main:app --host 0.0.0.0 --port 8000"
 
   # ============================================================================
   # AUDIT WORKER
@@ -74,6 +74,8 @@ services:
       - AMBYTE_INGEST_QDRANT_URL=http://qdrant:6333
       - AMBYTE_INGEST_REDIS_JOB_STORE_URL=redis://redis:6379/0
       - AMBYTE_INGEST_S3_ENDPOINT_URL=http://rustfs:9000
+      - AMBYTE_INGEST_VOYAGE_API_KEY=${AMBYTE_INGEST_VOYAGE_API_KEY:-${VOYAGE_API_KEY:-}}
+      - AMBYTE_INGEST_OPENAI_API_KEY=${AMBYTE_INGEST_OPENAI_API_KEY:-${OPENAI_API_KEY:-}}
       - AMBYTE_INGEST_CONTROL_PLANE_URL=http://api:8000
     depends_on:
       redis:
@@ -83,7 +85,9 @@ services:
     networks:
       - ambyte-net
     logging: *default-logging
-    command: uv run uvicorn ingest_worker.main:app --host 0.0.0.0 --port 8000
+    volumes:
+      - ambyte_models:/models
+    command: uvicorn ingest_worker.main:app --host 0.0.0.0 --port 8000
 
   ingest-worker:
     image: ${DOCKERHUB_USERNAME:-enzofanaccount}/ambyte-ingest:${TAG:-latest}
@@ -94,6 +98,8 @@ services:
       - AMBYTE_INGEST_QDRANT_URL=http://qdrant:6333
       - AMBYTE_INGEST_REDIS_JOB_STORE_URL=redis://redis:6379/0
       - AMBYTE_INGEST_S3_ENDPOINT_URL=http://rustfs:9000
+      - AMBYTE_INGEST_VOYAGE_API_KEY=${AMBYTE_INGEST_VOYAGE_API_KEY:-${VOYAGE_API_KEY:-}}
+      - AMBYTE_INGEST_OPENAI_API_KEY=${AMBYTE_INGEST_OPENAI_API_KEY:-${OPENAI_API_KEY:-}}
       - AMBYTE_INGEST_CONTROL_PLANE_URL=http://api:8000
     depends_on:
       - qdrant
@@ -103,20 +109,16 @@ services:
     networks:
       - ambyte-net
     logging: *default-logging
-    command: uv run arq ingest_worker.worker.WorkerSettings
+    volumes:
+      - ambyte_models:/models
+    command: arq ingest_worker.worker.WorkerSettings
 
   # ============================================================================
   # FRONTEND (Next.js Dashboard)
   # ============================================================================
-  # Builds the Next.js app locally so it can bake in the user's specific Clerk Keys
+  # Reads the NEXT_PUBLIC_* settings from .env when it starts
   web:
-    build:
-      context: apps/web
-      dockerfile: Dockerfile
-      args:
-        - NEXT_PUBLIC_API_URL=${NEXT_PUBLIC_API_URL:-http://localhost:8000/v1}
-        - NEXT_PUBLIC_INGEST_API_URL=${NEXT_PUBLIC_INGEST_API_URL:-http://localhost:8001}
-        - NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=${NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY}
+    image: ${DOCKERHUB_USERNAME:-enzofanaccount}/ambyte-web:${TAG:-latest}
     restart: unless-stopped
     ports:
       - "3000:3000"
@@ -212,3 +214,4 @@ volumes:
   ambyte_redis_data:
   ambyte_qdrant_data:
   ambyte_rustfs_data:
+  ambyte_models: # AI models, downloaded on first use

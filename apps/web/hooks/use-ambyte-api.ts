@@ -1,5 +1,6 @@
 import { useAuth } from "@clerk/nextjs";
 import { useCallback } from "react";
+import { useConfig } from "@/context/config-context";
 
 interface UseAmbyteApiOptions {
 	/**
@@ -12,6 +13,7 @@ interface UseAmbyteApiOptions {
 export function useAmbyteApi(options: UseAmbyteApiOptions = {}) {
 	const { getToken, orgId } = useAuth();
 	const { projectId } = options;
+	const { apiUrl } = useConfig();
 
 	// This hook wraps fetch to automatically add headers
 	const fetchWithAuth = useCallback(
@@ -39,8 +41,7 @@ export function useAmbyteApi(options: UseAmbyteApiOptions = {}) {
 			}
 
 			// 3. Execute
-			const baseUrl = process.env.NEXT_PUBLIC_API_URL;
-			const response = await fetch(`${baseUrl}${endpoint}`, {
+			const response = await fetch(`${apiUrl}${endpoint}`, {
 				...fetchOptions,
 				headers,
 			});
@@ -57,7 +58,7 @@ export function useAmbyteApi(options: UseAmbyteApiOptions = {}) {
 
 			return response.json();
 		},
-		[getToken, orgId, projectId],
+		[getToken, orgId, projectId, apiUrl],
 	);
 
 	return fetchWithAuth;

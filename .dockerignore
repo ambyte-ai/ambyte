@@ -19,6 +19,15 @@
 **/egg-info
 **/*.egg-info
 
+# Node (the dashboard is built from its own context, apps/web)
+**/node_modules
+**/.next
+apps/web
+
+# Secrets and local configuration
+**/.env
+**/.env.*
+
 # Local IDE settings
 **/.vscode
 **/.idea

@@ -89,7 +89,7 @@ else
     echo -e "✅ Clerk keys already configured."
 fi
 
-# 5. Generate Cryptographic & Secret Keys (Zero-dependency via ephemeral Docker)
+# 5. Generate Secrets
 if needs_value SECRET_KEY; then
     set_env "SECRET_KEY" "$(random_hex 32)"
 fi
@@ -106,40 +106,35 @@ if needs_value AWS_ACCESS_KEY_ID || needs_value AWS_SECRET_ACCESS_KEY; then
     echo -e "✅ Object storage credentials generated."
 fi
 
+# 6. Download Images
+# `up` alone never refreshes an image that already exists locally, so updates would be missed
+echo -e "\n⬇️  Downloading the latest images..."
+if ! docker compose -f docker-compose.prod.yml pull; then
+    echo -e "${RED}Error: Could not download the Ambyte images. Nothing was restarted; please re-run this installer.${NC}"
+    exit 1
+fi
+
+# 7. Generate Audit Signing Keys (with the API image, which already includes the crypto library)
 if needs_value AMBYTE_AUDIT_SYSTEM_PRIVATE_KEY; then
     echo -e "\n🔐 Generating Cryptographic Audit Keys..."
-    docker run --rm -v "$(pwd)":/app -w /app python:3.11-slim bash -c "\
-    pip install cryptography -q >/dev/null 2>&1 && \
-    python -c \"
+    AUDIT_KEYS=$(docker compose -f docker-compose.prod.yml run --rm --no-deps -T api python - << 'EOF'
 from cryptography.hazmat.primitives.asymmetric import ed25519
 from cryptography.hazmat.primitives import serialization
 priv = ed25519.Ed25519PrivateKey.generate()
 pub = priv.public_key()
 print(priv.private_bytes(encoding=serialization.Encoding.Raw, format=serialization.PrivateFormat.Raw, encryption_algorithm=serialization.NoEncryption()).hex())
 print(pub.public_bytes(encoding=serialization.Encoding.Raw, format=serialization.PublicFormat.Raw).hex())
-    \"" > keys.tmp
-
-    AUDIT_PRIV_KEY=$(sed '1q;d' keys.tmp)
-    AUDIT_PUB_KEY=$(sed '2q;d' keys.tmp)
-    rm keys.tmp
-
-    set_env "AMBYTE_AUDIT_SYSTEM_PRIVATE_KEY" "$AUDIT_PRIV_KEY"
-    set_env "AMBYTE_SYSTEM_PUBLIC_KEY" "$AUDIT_PUB_KEY"
+EOF
+)
+    set_env "AMBYTE_AUDIT_SYSTEM_PRIVATE_KEY" "$(echo "$AUDIT_KEYS" | sed '1q;d' | tr -d '\r')"
+    set_env "AMBYTE_SYSTEM_PUBLIC_KEY" "$(echo "$AUDIT_KEYS" | sed '2q;d' | tr -d '\r')"
 
     echo -e "✅ Keys generated successfully."
 else
     echo -e "✅ Cryptographic keys already configured."
 fi
 
-# 6. Download Images
-# `up` alone never refreshes an image that already exists locally, so updates would be missed
-echo -e "\n⬇️  Downloading the latest images..."
-if ! docker compose -f docker-compose.prod.yml pull --ignore-buildable; then
-    echo -e "${RED}Error: Could not download the Ambyte images. Nothing was restarted; please re-run this installer.${NC}"
-    exit 1
-fi
-
-# 7. Start Backend Services
+# 8. Start Backend Services
 echo -e "\n🚀 Starting database and core APIs..."
 docker compose -f docker-compose.prod.yml up -d --wait db
 
@@ -156,10 +151,10 @@ until echo "ALTER ROLE CURRENT_USER PASSWORD :'pw';" | docker compose -f docker-
     sleep 2
 done
 
-# We start everything except 'web' so Next.js build doesn't happen yet
+# The workers start later, because they need the API keys generated below
 docker compose -f docker-compose.prod.yml up -d db redis qdrant rustfs create-bucket api
 
-# 8. Wait for API to be ready (which means migrations are done)
+# 9. Wait for API to be ready (which means migrations are done)
 echo -e "⏳ Waiting for database migrations and API to boot (this may take a moment)..."
 # We loop until the /ping endpoint returns HTTP 200
 while ! curl -s -o /dev/null -w "%{http_code}" http://localhost:8000/ping | grep -q "200"; do
@@ -167,10 +162,10 @@ while ! curl -s -o /dev/null -w "%{http_code}" http://localhost:8000/ping | grep
 done
 echo -e "✅ API is healthy."
 
-# 9. Bootstrap Database (Creates Admin & Ingest Keys)
+# 10. Bootstrap Database (Creates Admin & Ingest Keys)
 if needs_value AMBYTE_API_KEY; then
     echo -e "\n🌱 Bootstrapping Database & Generating System API Keys..."
-    INIT_OUTPUT=$(docker compose -f docker-compose.prod.yml exec -T api uv run python src/scripts/init_db.py < /dev/null)
+    INIT_OUTPUT=$(docker compose -f docker-compose.prod.yml exec -T api python src/scripts/init_db.py < /dev/null)
 
     # Full-length keys only: SQL logging (ENVIRONMENT=local) also prints shortened key prefixes
     ADMIN_API_KEY=$(echo "$INIT_OUTPUT" | grep -oE 'sk_live_[a-zA-Z0-9_-]{40,}' | head -n 1)
@@ -189,11 +184,7 @@ else
     ADMIN_API_KEY=$(grep "^AMBYTE_API_KEY=" .env | cut -d '=' -f2)
 fi
 
-# 10. Build Frontend and Start Workers
-echo -e "\n🏗️ Building Next.js Dashboard (Baking in Clerk Keys)..."
-# Now we build the web container. It will pull the Clerk keys from the .env we just updated.
-docker compose -f docker-compose.prod.yml build web
-
+# 11. Start Workers and Dashboard
 echo -e "\n🚀 Starting final services (Workers and Dashboard)..."
 docker compose -f docker-compose.prod.yml up -d
 
@@ -206,7 +197,7 @@ echo ""
 echo -e "${YELLOW}Your Admin Root API Key (Save this!):${NC}"
 echo -e "👉 ${ADMIN_API_KEY}"
 echo ""
-echo -e "💡 ${YELLOW}Note:${NC} To use the PDF AI ingestion pipeline, add your OPENAI_API_KEY and VOYAGE_API_KEY to the .env file and restart the containers."
+echo -e "💡 ${YELLOW}Note:${NC} To use the PDF AI ingestion pipeline, add your OPENAI_API_KEY and VOYAGE_API_KEY to the .env file, then run: docker compose -f docker-compose.prod.yml up -d"
 echo ""
 echo -e "To view logs: docker compose -f docker-compose.prod.yml logs -f"
 echo -e "To stop:      docker compose -f docker-compose.prod.yml down"

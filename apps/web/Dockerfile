@@ -1,51 +1,30 @@
-FROM node:20-alpine AS base
+# Deployment settings (Clerk keys, API URLs) are read when the container starts, not baked
+# in here, so that one published image works for everyone.
 
-# 1. Install dependencies
-FROM base AS deps
+# The output is plain JavaScript, so it is always built on the native platform
+FROM --platform=$BUILDPLATFORM node:20-alpine AS builder
 WORKDIR /app
-COPY package.json package-lock.json* yarn.lock* pnpm-lock.yaml* ./
-# Install dependencies (handles npm, yarn, or pnpm)
-RUN \
-    if [ -f package-lock.json ]; then npm ci; \
-    elif [ -f yarn.lock ]; then yarn --frozen-lockfile; \
-    elif [ -f pnpm-lock.yaml ]; then corepack enable pnpm && pnpm i --frozen-lockfile; \
-    else npm install; \
-    fi
-
-# 2. Build the source code
-FROM base AS builder
-WORKDIR /app
-COPY --from=deps /app/node_modules ./node_modules
+ENV NEXT_TELEMETRY_DISABLED=1
+COPY package.json package-lock.json ./
+RUN --mount=type=cache,target=/root/.npm npm ci --no-audit --no-fund
 COPY . .
-
-# Accept build arguments for environment variables baked into the frontend
-ARG NEXT_PUBLIC_API_URL
-ARG NEXT_PUBLIC_INGEST_API_URL
-ARG NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY
-
-ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL
-ENV NEXT_PUBLIC_INGEST_API_URL=$NEXT_PUBLIC_INGEST_API_URL
-ENV NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=$NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY
-
 RUN npm run build
 
-# 3. Production image, copy all the files and run next
-FROM base AS runner
+FROM node:20-alpine
 WORKDIR /app
 
-ENV NODE_ENV=production
-ENV PORT=3000
-ENV HOSTNAME="0.0.0.0"
+ENV NODE_ENV=production \
+    NEXT_TELEMETRY_DISABLED=1 \
+    PORT=3000 \
+    HOSTNAME="0.0.0.0"
 
 # Don't run production as root
-RUN addgroup --system --gid 1001 nodejs
-RUN adduser --system --uid 1001 nextjs
+RUN addgroup --system --gid 1001 nodejs && adduser --system --uid 1001 nextjs
 
-COPY --from=builder /app/public ./public
-
-# Automatically leverage output traces to reduce image size
+# Only the files Next.js traced as needed at runtime
 COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
 COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static
+COPY --from=builder --chown=nextjs:nodejs /app/public ./public
 
 USER nextjs
 

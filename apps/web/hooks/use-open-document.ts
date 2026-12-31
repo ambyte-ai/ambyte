@@ -1,6 +1,7 @@
 import { useAuth } from "@clerk/nextjs";
 import { useCallback, useState } from "react";
 import { toast } from "sonner";
+import { useConfig } from "@/context/config-context";
 import { useProject } from "@/context/project-context";
 
 /**
@@ -12,6 +13,7 @@ import { useProject } from "@/context/project-context";
 export function useOpenDocument() {
 	const { getToken } = useAuth();
 	const { projectId } = useProject();
+	const { ingestApiUrl } = useConfig();
 	const [isOpening, setIsOpening] = useState(false);
 
 	const openDocument = useCallback(
@@ -25,9 +27,7 @@ export function useOpenDocument() {
 				const headers = new Headers({ Authorization: `Bearer ${token}` });
 				if (projectId) headers.set("X-Ambyte-Project-Id", projectId);
 
-				const baseUrl = (
-					process.env.NEXT_PUBLIC_INGEST_API_URL || "http://127.0.0.1:8001"
-				).replace(/\/v1\/?$/, "");
+				const baseUrl = ingestApiUrl.replace(/\/v1\/?$/, "");
 				const key = uri.replace(/^s3:\/\/[^/]+\//, "");
 
 				const response = await fetch(`${baseUrl}/v1/documents/${key}`, {
@@ -61,7 +61,7 @@ export function useOpenDocument() {
 				setIsOpening(false);
 			}
 		},
-		[getToken, projectId],
+		[getToken, projectId, ingestApiUrl],
 	);
 
 	return { openDocument, isOpening };

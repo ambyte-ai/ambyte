@@ -104,7 +104,7 @@ if (Test-NeedsValue "NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY") {
     Write-Host "✅ Clerk keys already configured." -ForegroundColor Green
 }
 
-# 5. Generate Cryptographic & Secret Keys
+# 5. Generate Secrets
 if (Test-NeedsValue "SECRET_KEY") {
     Set-Env "SECRET_KEY" (New-RandomHex 32)
 }
@@ -121,23 +121,31 @@ if ((Test-NeedsValue "AWS_ACCESS_KEY_ID") -or (Test-NeedsValue "AWS_SECRET_ACCES
     Write-Host "✅ Object storage credentials generated." -ForegroundColor Green
 }
 
+# 6. Download Images
+# `up` alone never refreshes an image that already exists locally, so updates would be missed
+Write-Host "`n⬇️  Downloading the latest images..." -ForegroundColor Green
+docker compose -f docker-compose.prod.yml pull
+if ($LASTEXITCODE -ne 0) {
+    Write-Host "❌ Could not download the Ambyte images. Nothing was restarted; please re-run this installer." -ForegroundColor Red
+    exit 1
+}
+
+# 7. Generate Audit Signing Keys (with the API image, which already includes the crypto library)
 if (Test-NeedsValue "AMBYTE_AUDIT_SYSTEM_PRIVATE_KEY") {
     Write-Host "`n🔐 Generating Cryptographic Audit Keys..." -ForegroundColor Green
-    
-    # We pipe the Python script directly into the Docker container's stdin to avoid Windows path/volume mounting quirks
+
+    # Piped through stdin to avoid Windows path and quoting quirks
     $pyScript = @"
 from cryptography.hazmat.primitives.asymmetric import ed25519
 from cryptography.hazmat.primitives import serialization
-
 priv = ed25519.Ed25519PrivateKey.generate()
 pub = priv.public_key()
-
 print(priv.private_bytes(encoding=serialization.Encoding.Raw, format=serialization.PrivateFormat.Raw, encryption_algorithm=serialization.NoEncryption()).hex())
 print(pub.public_bytes(encoding=serialization.Encoding.Raw, format=serialization.PublicFormat.Raw).hex())
 "@
 
-    $keys = $pyScript | docker run -i --rm python:3.11-slim bash -c "pip install cryptography -q >/dev/null 2>&1 && python -"
-    
+    $keys = @($pyScript | docker compose -f docker-compose.prod.yml run --rm --no-deps -T api python -)
+
     if ($keys.Count -eq 2) {
         Set-Env "AMBYTE_AUDIT_SYSTEM_PRIVATE_KEY" $keys[0]
         Set-Env "AMBYTE_SYSTEM_PUBLIC_KEY" $keys[1]
@@ -150,16 +158,7 @@ print(pub.public_bytes(encoding=serialization.Encoding.Raw, format=serialization
     Write-Host "✅ Cryptographic keys already configured." -ForegroundColor Green
 }
 
-# 6. Download Images
-# `up` alone never refreshes an image that already exists locally, so updates would be missed
-Write-Host "`n⬇️  Downloading the latest images..." -ForegroundColor Green
-docker compose -f docker-compose.prod.yml pull --ignore-buildable
-if ($LASTEXITCODE -ne 0) {
-    Write-Host "❌ Could not download the Ambyte images. Nothing was restarted; please re-run this installer." -ForegroundColor Red
-    exit 1
-}
-
-# 7. Start Backend Services
+# 8. Start Backend Services
 Write-Host "`n🚀 Starting database and core APIs..." -ForegroundColor Green
 docker compose -f docker-compose.prod.yml up -d --wait db
 
@@ -180,7 +179,7 @@ while ($true) {
 
 docker compose -f docker-compose.prod.yml up -d db redis qdrant rustfs create-bucket api
 
-# 8. Wait for API to be ready
+# 9. Wait for API to be ready
 Write-Host "⏳ Waiting for database migrations and API to boot (this may take a moment)..." -ForegroundColor Yellow
 while ($true) {
     try {
@@ -194,11 +193,11 @@ while ($true) {
 }
 Write-Host "✅ API is healthy." -ForegroundColor Green
 
-# 9. Bootstrap Database (Creates Admin & Ingest Keys)
+# 10. Bootstrap Database (Creates Admin & Ingest Keys)
 if (Test-NeedsValue "AMBYTE_API_KEY") {
     Write-Host "`n🌱 Bootstrapping Database & Generating System API Keys..." -ForegroundColor Green
     
-    $initOutput = docker compose -f docker-compose.prod.yml exec -T api uv run python src/scripts/init_db.py
+    $initOutput = docker compose -f docker-compose.prod.yml exec -T api python src/scripts/init_db.py
     $joinedOutput = $initOutput -join "`n"
     
     # Full-length keys only: SQL logging (ENVIRONMENT=local) also prints shortened key prefixes
@@ -221,10 +220,7 @@ if (Test-NeedsValue "AMBYTE_API_KEY") {
     $adminKey = [regex]::Match((Get-Content ".env" -Raw), '(?m)^AMBYTE_API_KEY=(sk_live_.*)').Groups[1].Value
 }
 
-# 10. Build Frontend and Start Workers
-Write-Host "`n🏗️ Building Next.js Dashboard (Baking in Clerk Keys)..." -ForegroundColor Green
-docker compose -f docker-compose.prod.yml build web
-
+# 11. Start Workers and Dashboard
 Write-Host "`n🚀 Starting final services (Workers and Dashboard)..." -ForegroundColor Green
 docker compose -f docker-compose.prod.yml up -d
 
@@ -237,6 +233,6 @@ Write-Host "Control Plane API: " -NoNewline; Write-Host "http://localhost:8000" 
 Write-Host "`nYour Admin Root API Key (Save this!):" -ForegroundColor Yellow
 Write-Host "👉 $adminKey"
 
-Write-Host "`n💡 Note: To use the PDF AI ingestion pipeline, add your OPENAI_API_KEY and VOYAGE_API_KEY to the .env file and restart the containers." -ForegroundColor Yellow
+Write-Host "`n💡 Note: To use the PDF AI ingestion pipeline, add your OPENAI_API_KEY and VOYAGE_API_KEY to the .env file, then run: docker compose -f docker-compose.prod.yml up -d" -ForegroundColor Yellow
 Write-Host "`nTo view logs: docker compose -f docker-compose.prod.yml logs -f"
 Write-Host "To stop:      docker compose -f docker-compose.prod.yml down`n"

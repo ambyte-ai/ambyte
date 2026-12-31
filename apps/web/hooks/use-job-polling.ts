@@ -1,5 +1,6 @@
 import { useAuth } from "@clerk/nextjs";
 import useSWR from "swr";
+import { useConfig } from "@/context/config-context";
 import { useProject } from "@/context/project-context";
 import type { IngestJob } from "@/hooks/use-ingest-jobs";
 
@@ -15,6 +16,7 @@ interface UseJobPollingResult {
 export function useJobPolling(jobId: string | null): UseJobPollingResult {
 	const { getToken, orgId } = useAuth();
 	const { projectId } = useProject();
+	const { ingestApiUrl } = useConfig();
 
 	const key = jobId ? `/v1/ingest/${jobId}` : null;
 
@@ -24,10 +26,7 @@ export function useJobPolling(jobId: string | null): UseJobPollingResult {
 		if (orgId) headers.set("X-Ambyte-Org-Id", orgId);
 		if (projectId) headers.set("X-Ambyte-Project-Id", projectId);
 
-		// Point to the Ingest API port
-		const baseUrl =
-			process.env.NEXT_PUBLIC_INGEST_API_URL || "http://127.0.0.1:8001";
-		const res = await fetch(`${baseUrl}${endpoint}`, { headers });
+		const res = await fetch(`${ingestApiUrl}${endpoint}`, { headers });
 
 		if (!res.ok) throw new Error("Failed to fetch job status");
 		return res.json();

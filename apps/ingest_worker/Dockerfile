@@ -1,73 +1,57 @@
-# Use the official uv image based on Debian Bookworm (needed for system deps)
-FROM ghcr.io/astral-sh/uv:python3.11-bookworm-slim
+# Dependencies and application code are kept in separate layers, so that upgrading
+# to a release with the same dependencies only downloads the (tiny) code layer.
 
-# ==============================================================================
-# 1. System Dependencies (The "Heavy" Lifting)
-# ==============================================================================
-# We install these BEFORE copying python code to cache this layer aggressively.
-# - libmagic-dev: Essential for 'unstructured' to detect file types (MIME).
-# - poppler-utils: Required to render PDF pages into images/text.
-# - tesseract-ocr: Required to extract text from scanned PDFs/Images.
-# - libgl1: Required by OpenCV (cv2), which is often pulled by unstructured/layout models.
+# ------------------------------------------------------------------------------
+# 1. Workspace manifests only, so that code changes don't invalidate the dependencies
+# ------------------------------------------------------------------------------
+FROM ghcr.io/astral-sh/uv:python3.11-bookworm-slim AS manifests
+WORKDIR /src
+COPY . .
+RUN mkdir /out && cp uv.lock /out/ \
+    && find . -name pyproject.toml -exec install -D {} /out/{} \;
+
+# ------------------------------------------------------------------------------
+# 2. Third-party dependencies
+# ------------------------------------------------------------------------------
+FROM ghcr.io/astral-sh/uv:python3.11-bookworm-slim AS deps
+ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_HTTP_TIMEOUT=300
+WORKDIR /app
+COPY --from=manifests /out/ ./
+# The cache speeds up rebuilds and is not part of the image
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv sync --frozen --no-dev --no-install-workspace --package ambyte-ingest
+
+# ------------------------------------------------------------------------------
+# 3. Runtime
+# ------------------------------------------------------------------------------
+FROM python:3.11-slim-bookworm
+
+# - libmagic1: file type detection
+# - poppler-utils: renders PDF pages into images
+# - tesseract-ocr: extracts text from scanned documents
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    libmagic-dev \
+    libmagic1 \
     poppler-utils \
     tesseract-ocr \
-    libgl1 \
     && rm -rf /var/lib/apt/lists/*
 
-# ==============================================================================
-# 2. Python & UV Configuration
-# ==============================================================================
+# Layout models and tokenizers (~350 MB) are downloaded on first use.
+# Mount a volume on /models to keep them when the container is replaced.
 ENV PYTHONUNBUFFERED=1 \
-    PYTHONDONTWRITEBYTECODE=1 \
-    UV_COMPILE_BYTECODE=1 \
-    UV_LINK_MODE=copy \
-    # Add the virtual environment to PATH immediately
-    PATH="/app/.venv/bin:$PATH"
+    PATH="/app/.venv/bin:$PATH" \
+    PYTHONPATH="/app/apps/ingest_worker:/app/schemas" \
+    HF_HOME=/models/huggingface \
+    NLTK_DATA=/models/nltk_data \
+    TIKTOKEN_CACHE_DIR=/models/tiktoken
+RUN mkdir -p /models/huggingface /models/nltk_data /models/tiktoken
 
-WORKDIR /app
+COPY --from=deps /app/.venv /app/.venv
 
-# ==============================================================================
-# 3. Dependency Resolution Layer
-# ==============================================================================
-# Copy lockfile and root config
-COPY pyproject.toml uv.lock ./
+COPY schemas/ /app/schemas/
+COPY apps/ingest_worker/ /app/apps/ingest_worker/
 
-# Copy ALL workspace members required by the root lockfile.
-# Even if ingest-worker doesn't import 'ambyte-cli', the workspace 
-# definition requires these paths to exist for resolution to pass.
-COPY schemas/ ./schemas/
-COPY packages/ ./packages/
-COPY connectors/ ./connectors/
-
-# Copy all apps. 
-# We use .dockerignore to exclude local venvs/caches, keeping this relatively light.
-COPY apps/ ./apps/
-
-# Install dependencies.
-# - --frozen: Adhere strictly to uv.lock
-# - --no-dev: Exclude testing/linting tools
-# - --no-install-project: Only install libraries (pandas, unstructured, torch, etc.), not the app code yet.
-# - --package ambyte-ingest: Only install deps relevant to this specific workspace member.
-RUN uv sync --frozen --no-dev --no-install-project --package ambyte-ingest
-
-# ==============================================================================
-# 4. Application Code Layer
-# ==============================================================================
-
-# Install the 'ambyte-ingest' package itself into the environment
-RUN uv sync --frozen --no-dev --no-cache --package ambyte-ingest && rm -rf /root/.cache/uv
-
-# ==============================================================================
-# 5. Runtime Configuration
-# ==============================================================================
-# Set working directory to the app root so imports work naturally (src.main)
 WORKDIR /app/apps/ingest_worker
 
-# We expose 8000 internally. 
-# Docker Compose will likely map this to 8001 or similar on the host.
 EXPOSE 8000
 
-# Use 'uv run' to ensure we execute within the virtual environment context.
-CMD ["uv", "run", "uvicorn", "ingest_worker.main:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["uvicorn", "ingest_worker.main:app", "--host", "0.0.0.0", "--port", "8000"]

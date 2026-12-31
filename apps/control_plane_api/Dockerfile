@@ -1,52 +1,46 @@
-# Use the official uv image which includes Python and the uv package manager
-FROM ghcr.io/astral-sh/uv:python3.11-bookworm-slim
+# Dependencies and application code are kept in separate layers, so that upgrading
+# to a release with the same dependencies only downloads the (tiny) code layer.
 
-# Configuration for Python and UV
-ENV PYTHONUNBUFFERED=1 \
-    PYTHONDONTWRITEBYTECODE=1 \
-    UV_COMPILE_BYTECODE=1 \
-    UV_LINK_MODE=copy \
-    # Ensure the virtualenv created by uv is in the path
-    PATH="/app/.venv/bin:$PATH"
+# ------------------------------------------------------------------------------
+# 1. Workspace manifests only, so that code changes don't invalidate the dependencies
+# ------------------------------------------------------------------------------
+FROM ghcr.io/astral-sh/uv:python3.11-bookworm-slim AS manifests
+WORKDIR /src
+COPY . .
+RUN mkdir /out && cp uv.lock /out/ \
+    && find . -name pyproject.toml -exec install -D {} /out/{} \;
 
+# ------------------------------------------------------------------------------
+# 2. Third-party dependencies
+# ------------------------------------------------------------------------------
+FROM ghcr.io/astral-sh/uv:python3.11-bookworm-slim AS deps
+ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_HTTP_TIMEOUT=300
 WORKDIR /app
+COPY --from=manifests /out/ ./
+# The cache speeds up rebuilds and is not part of the image
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv sync --frozen --no-dev --no-install-workspace --package ambyte-control-plane-api
 
 # ------------------------------------------------------------------------------
-# 1. Dependency Resolution Layer
+# 3. Runtime
 # ------------------------------------------------------------------------------
-# Copy the lockfile and root config first to leverage caching
-COPY pyproject.toml uv.lock ./
+FROM python:3.11-slim-bookworm
 
-# Copy shared libraries
-COPY schemas/ ./schemas/
-COPY packages/ ./packages/
-COPY connectors/ ./connectors/
-COPY policy-library/ ./policy-library/
+ENV PYTHONUNBUFFERED=1 \
+    PATH="/app/.venv/bin:$PATH" \
+    PYTHONPATH="/app/apps/control_plane_api:/app/apps/policy_compiler:/app/packages/rules-engine:/app/schemas"
 
-# Copy all apps to satisfy workspace topology (cli, ingest, etc.)
-# We will use .dockerignore to ensure we don't copy local .venvs
-COPY apps/ ./apps/
+COPY --from=deps /app/.venv /app/.venv
 
-# Install dependencies without the app code first.
-# This creates the virtualenv at /app/.venv
-# --no-install-project: Skips installing the project itself (just deps)
-RUN uv sync --frozen --no-dev --no-install-project --package ambyte-control-plane-api
+COPY schemas/ /app/schemas/
+COPY packages/rules-engine/ /app/packages/rules-engine/
+COPY policy-library/ /app/policy-library/
+COPY apps/policy_compiler/ /app/apps/policy_compiler/
+COPY apps/control_plane_api/ /app/apps/control_plane_api/
 
-# ------------------------------------------------------------------------------
-# 2. Application Code Layer
-# ------------------------------------------------------------------------------
-
-# Sync again to install the 'ambyte-control-plane-api' package itself into the venv
-RUN uv sync --frozen --no-dev --package ambyte-control-plane-api
-
-# ------------------------------------------------------------------------------
-# 3. Runtime Configuration
-# ------------------------------------------------------------------------------
-# Change directory into the app folder so Alembic and relative imports work naturally
+# Alembic and relative imports expect to run from the app folder
 WORKDIR /app/apps/control_plane_api
 
 EXPOSE 8000
 
-# We use 'uv run' to ensure execution happens within the managed virtualenv context.
-# Default command runs the API server.
-CMD ["uv", "run", "uvicorn", "src.main:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["uvicorn", "src.main:app", "--host", "0.0.0.0", "--port", "8000"]

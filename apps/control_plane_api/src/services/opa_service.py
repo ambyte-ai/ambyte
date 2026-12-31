@@ -1,3 +1,4 @@
+import base64
 import logging
 import os
 from pathlib import Path
@@ -31,7 +32,7 @@ class OpaService:
 		cached_bundle = await cache.client.get(cache_key)
 		if cached_bundle:
 			logger.debug(f'Serving OPA bundle from cache for project {project_id}')
-			return cached_bundle
+			return base64.b64decode(cached_bundle)
 
 		logger.info(f'Cache miss for OPA bundle. Compiling policies for project {project_id}...')
 
@@ -48,7 +49,7 @@ class OpaService:
 		# 5. Initialize Compiler
 		# Resolve templates path. In Docker, it's /app/policy-library/sql_templates
 		# Locally, we traverse up from this file's location.
-		default_path = Path(__file__).parents[5] / 'policy-library' / 'sql_templates'
+		default_path = Path(__file__).parents[4] / 'policy-library' / 'sql_templates'
 		base_path = Path(os.getenv('AMBYTE_TEMPLATES_PATH', default_path)).resolve()
 
 		compiler = PolicyCompilerService(templates_path=base_path)
@@ -67,10 +68,11 @@ class OpaService:
 		wrapped_data = {'ambyte': {'policies': master_bundle}}
 
 		# 7. Package the Tarball
-		tarball_bytes = compiler.build_opa_tarball(wrapped_data)
+		tarball_bytes = compiler.build_opa_tarball(wrapped_data, rego_dir=base_path.parent / 'rego')
 
 		# 8. Cache & Return
 		# We cache it for a long time since the cache key changes automatically when a policy updates
-		await cache.client.set(cache_key, tarball_bytes, ex=86400)  # 24 hours
+		# The Redis client only handles text, so the binary bundle is stored as Base64
+		await cache.client.set(cache_key, base64.b64encode(tarball_bytes).decode(), ex=86400)  # 24 hours
 
 		return tarball_bytes

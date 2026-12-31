@@ -1,5 +1,6 @@
 import { useAuth } from "@clerk/nextjs";
 import { useCallback, useState } from "react";
+import { useConfig } from "@/context/config-context";
 import { useProject } from "@/context/project-context";
 import type { IngestJob } from "@/hooks/use-ingest-jobs";
 
@@ -12,6 +13,7 @@ interface UseIngestMutationResult {
 export function useIngestMutation(): UseIngestMutationResult {
 	const { getToken, orgId } = useAuth();
 	const { projectId } = useProject();
+	const { ingestApiUrl: baseUrl } = useConfig();
 
 	const [isUploading, setIsUploading] = useState(false);
 	const [error, setError] = useState<Error | null>(null);
@@ -60,9 +62,6 @@ export function useIngestMutation(): UseIngestMutationResult {
 				headers.set("X-Ambyte-Project-Id", projectId);
 
 				// 5. Execute Request
-				const baseUrl =
-					process.env.NEXT_PUBLIC_INGEST_API_URL || "http://127.0.0.1:8001";
-
 				// Ensure no double slashes if baseUrl ends with /v1
 				const endpoint = baseUrl.endsWith("/v1") ? "/ingest" : "/v1/ingest";
 
@@ -98,7 +97,7 @@ export function useIngestMutation(): UseIngestMutationResult {
 				setIsUploading(false);
 			}
 		},
-		[getToken, orgId, projectId],
+		[getToken, orgId, projectId, baseUrl],
 	);
 
 	return {

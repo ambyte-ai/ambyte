@@ -1,51 +1,45 @@
-# Use the official uv image based on Python 3.11
-FROM ghcr.io/astral-sh/uv:python3.11-bookworm-slim
+# Dependencies and application code are kept in separate layers, so that upgrading
+# to a release with the same dependencies only downloads the (tiny) code layer.
 
-# Configuration
-ENV PYTHONUNBUFFERED=1 \
-    PYTHONDONTWRITEBYTECODE=1 \
-    UV_COMPILE_BYTECODE=1 \
-    UV_LINK_MODE=copy \
-    PATH="/app/.venv/bin:$PATH"
+# ------------------------------------------------------------------------------
+# 1. Workspace manifests only, so that code changes don't invalidate the dependencies
+# ------------------------------------------------------------------------------
+FROM ghcr.io/astral-sh/uv:python3.11-bookworm-slim AS manifests
+WORKDIR /src
+COPY . .
+RUN mkdir /out && cp uv.lock /out/ \
+    && find . -name pyproject.toml -exec install -D {} /out/{} \;
 
+# ------------------------------------------------------------------------------
+# 2. Third-party dependencies
+# ------------------------------------------------------------------------------
+FROM ghcr.io/astral-sh/uv:python3.11-bookworm-slim AS deps
+ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_HTTP_TIMEOUT=300
 WORKDIR /app
+COPY --from=manifests /out/ ./
+# The cache speeds up rebuilds and is not part of the image
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv sync --frozen --no-dev --no-install-workspace --package ambyte-audit
 
 # ------------------------------------------------------------------------------
-# 1. Dependency Resolution Layer
+# 3. Runtime
 # ------------------------------------------------------------------------------
-# Copy lockfile and root config
-COPY pyproject.toml uv.lock ./
+FROM python:3.11-slim-bookworm
 
-# Copy shared libraries (schemas is critical for Pydantic models)
-COPY schemas/ ./schemas/
-# Copy other packages to satisfy workspace checks (though audit only needs schemas)
-COPY packages/ ./packages/
-COPY connectors/ ./connectors/
+ENV PYTHONUNBUFFERED=1 \
+    PATH="/app/.venv/bin:$PATH" \
+    PYTHONPATH="/app/apps/audit-log:/app/schemas"
 
-# Copy all apps to satisfy workspace topology
-COPY apps/ ./apps/
+COPY --from=deps /app/.venv /app/.venv
 
-# Install dependencies for the audit worker specifically
-# --frozen: Use strict versions from uv.lock
-# --no-dev: Production only
-# --package ambyte-audit: Only install this package's tree
-RUN uv sync --frozen --no-dev --no-install-project --package ambyte-audit
+COPY schemas/ /app/schemas/
+COPY apps/audit-log/ /app/apps/audit-log/
+# The database models are owned by the control plane
+COPY apps/control_plane_api/src/db/ /app/apps/audit-log/src/db/
 
-# ------------------------------------------------------------------------------
-# 2. Application Code Layer
-# ------------------------------------------------------------------------------
-# Install the app code itself
-RUN uv sync --frozen --no-dev --package ambyte-audit
-
-# ------------------------------------------------------------------------------
-# 3. Runtime Configuration
-# ------------------------------------------------------------------------------
 WORKDIR /app/apps/audit-log
 
-RUN cp -r ../control_plane_api/src/db src/db
-
-# Expose health check port
+# Health check port
 EXPOSE 8002
 
-# Run the worker process
-CMD ["uv", "run", "python", "-m", "src.main"]
+CMD ["python", "-m", "src.main"]

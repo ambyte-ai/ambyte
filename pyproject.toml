@@ -50,10 +50,10 @@ ambyte-audit = { workspace = true }
 ambyte-rules = { workspace = true }
 ambyte-databricks = { workspace = true }
 torch = [
-  { index = "pytorch-cpu", marker = "platform_system != 'Darwin'" }
+  { index = "pytorch-cpu", marker = "sys_platform == 'linux'" }
 ]
 torchvision = [
-  { index = "pytorch-cpu", marker = "platform_system != 'Darwin'" }
+  { index = "pytorch-cpu", marker = "sys_platform == 'linux'" }
 ]
 
 [[tool.uv.index]]
@@ -137,6 +137,18 @@ venvPath = "."
 venv = ".venv"
 
 [tool.uv]
+# Only lock versions that can be installed on both kinds of Linux server
+required-environments = [
+    "sys_platform == 'linux' and platform_machine == 'x86_64'",
+    "sys_platform == 'linux' and platform_machine == 'aarch64'",
+]
+# Transitive dependencies we never import. Leaving them out keeps the container images small.
+override-dependencies = [
+    "opencv-python ; sys_platform == 'never'",       # Replaced by opencv-python-headless, which needs no GUI libraries
+    "effdet ; sys_platform == 'never'",              # Alternative layout models. We use the default (YOLOX)
+    "google-cloud-vision ; sys_platform == 'never'", # Alternative OCR. We use Tesseract
+    "ty ; sys_platform == 'never'",                  # A type checker that instructor declares by mistake
+]
 dev-dependencies = [
     "ruff>=0.12.1",
     "pytest>=7.4.0",

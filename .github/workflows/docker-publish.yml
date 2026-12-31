@@ -21,6 +21,9 @@ jobs:
                     - name: ambyte-ingest
                       context: .
                       dockerfile: apps/ingest_worker/Dockerfile
+                    - name: ambyte-web
+                      context: apps/web
+                      dockerfile: apps/web/Dockerfile
 
         steps:
             - name: Checkout code
@@ -55,6 +58,8 @@ jobs:
                   context: ${{ matrix.context }}
                   file: ${{ matrix.dockerfile }}
                   push: true
+                  # arm64 covers Apple Silicon and ARM servers
+                  platforms: linux/amd64,linux/arm64
                   tags: ${{ steps.meta.outputs.tags }}
                   labels: ${{ steps.meta.outputs.labels }}
                   cache-from: type=registry,ref=${{ secrets.DOCKERHUB_USERNAME }}/${{ matrix.name
