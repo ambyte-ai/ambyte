@@ -15,6 +15,7 @@ import {
 	SheetTitle,
 } from "@/components/ui/sheet";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { useOpenDocument } from "@/hooks/use-open-document";
 import type { Obligation } from "@/types/obligation";
 import { ConstraintVisualizer } from "./constraint-visualizer";
 import { EnforcementBadge } from "./enforcement-badge";
@@ -26,22 +27,46 @@ interface ObligationDrawerProps {
 	onOpenChange: (open: boolean) => void;
 }
 
-function getDocumentUrl(uri?: string) {
-	if (!uri) return "#";
+function SourceDocumentLink({ uri }: { uri: string }) {
+	const { openDocument, isOpening } = useOpenDocument();
+	const className =
+		"flex w-full items-center gap-2 text-sm text-primary hover:underline bg-muted/30 p-3 rounded-md border disabled:opacity-50";
+	const content = (
+		<>
+			<FileText className="h-4 w-4" />
+			Original Document
+			<ExternalLink className="h-3 w-3 ml-auto opacity-50" />
+		</>
+	);
 
-	// If it's already an HTTP link, just return it
-	if (uri.startsWith("http://") || uri.startsWith("https://")) {
-		return uri;
-	}
-
-	// Convert s3://bucket/key to local RustFS HTTP URL
 	if (uri.startsWith("s3://")) {
-		const path = uri.replace("s3://", "");
-		// Port 9000 is where RustFS serves files
-		return `http://localhost:9000/${path}`;
+		return (
+			<button
+				type="button"
+				onClick={() => openDocument(uri)}
+				disabled={isOpening}
+				className={className}
+			>
+				{content}
+			</button>
+		);
 	}
 
-	return uri;
+	// Only link to web pages: the URI is user-supplied and could be e.g. javascript:
+	if (/^https?:\/\//.test(uri)) {
+		return (
+			<a
+				href={uri}
+				target="_blank"
+				rel="noopener noreferrer"
+				className={className}
+			>
+				{content}
+			</a>
+		);
+	}
+
+	return <p className="font-mono text-sm break-all">{uri}</p>;
 }
 
 export function ObligationDrawer({
@@ -183,18 +208,9 @@ export function ObligationDrawer({
 											<h3 className="text-sm font-medium text-muted-foreground uppercase tracking-wider">
 												Resources
 											</h3>
-											<a
-												href={getDocumentUrl(
-													obligation.provenance.document_uri,
-												)}
-												target="_blank"
-												rel="noopener noreferrer"
-												className="flex items-center gap-2 text-sm text-primary hover:underline bg-muted/30 p-3 rounded-md border"
-											>
-												<FileText className="h-4 w-4" />
-												Original Document
-												<ExternalLink className="h-3 w-3 ml-auto opacity-50" />
-											</a>
+											<SourceDocumentLink
+												uri={obligation.provenance.document_uri}
+											/>
 										</div>
 									)}
 								</div>

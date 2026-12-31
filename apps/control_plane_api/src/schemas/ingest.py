@@ -1,5 +1,6 @@
 from enum import StrEnum
 from typing import Any
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -19,6 +20,14 @@ class IngestStatus(StrEnum):
 	SYNCING = 'SYNCING'  # Pushing to Control Plane
 	COMPLETED = 'COMPLETED'
 	FAILED = 'FAILED'
+
+
+class IngestAccess(BaseModel):
+	"""
+	The project a set of credentials resolves to, as confirmed to the Ingest API.
+	"""
+
+	project_id: UUID
 
 
 class IngestJobRead(BaseModel):

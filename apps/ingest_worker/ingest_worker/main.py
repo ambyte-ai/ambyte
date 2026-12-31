@@ -7,6 +7,7 @@ from typing import Annotated
 from arq import ArqRedis, create_pool
 from arq.connections import RedisSettings
 from fastapi import (
+	Depends,
 	FastAPI,
 	File,
 	Form,
@@ -16,6 +17,8 @@ from fastapi import (
 )
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
+from ingest_worker.auth import ProjectAccess
 from ingest_worker.config import settings
 from ingest_worker.extractors.chunker import SectionChunker
 from ingest_worker.extractors.pdf_parser import PdfParser
@@ -119,7 +122,8 @@ def _save_to_disk(source_file, dest_path: str):
 )
 async def trigger_ingestion(
 	file: Annotated[UploadFile, File(description='PDF Document')],
-	project_id: Annotated[str | None, Form(description='Project context for these policies')] = None,
+	authorized_project: Annotated[str, Depends(ProjectAccess('policy:write'))],
+	project_id: Annotated[str | None, Form(description='Must match the authorized project, if given')] = None,
 ):
 	"""
 	1. Spools file to disk (safe for large PDFs).
@@ -130,6 +134,12 @@ async def trigger_ingestion(
 		raise HTTPException(
 			status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
 			detail='Job queue not available.',
+		)
+
+	if project_id and project_id.lower() != authorized_project:
+		raise HTTPException(
+			status_code=status.HTTP_403_FORBIDDEN,
+			detail='Not authorized for this project.',
 		)
 
 	if file.content_type != 'application/pdf':
@@ -143,12 +153,12 @@ async def trigger_ingestion(
 
 	try:
 		# 1. Upload Stream to S3
-		# We use the job_id as the key for simplicity and uniqueness
-		s3_key = f'{job_id}.pdf'
+		# Keys are prefixed with the owning project, which is what authorizes reads later on
+		s3_key = f'{authorized_project}/{job_id}.pdf'
 		s3_uri = await blob_storage.upload_stream(file_obj=file.file, key=s3_key, content_type=file.content_type)
 
 		# 2. Initialize Job State
-		job_info = await job_store.create_job(job_id, filename=filename)
+		job_info = await job_store.create_job(job_id, project_id=authorized_project, filename=filename)
 
 		# 3. Enqueue job to ARQ worker process
 		# Instead of a file path, we pass the S3 Key and URI
@@ -158,7 +168,7 @@ async def trigger_ingestion(
 			s3_key=s3_key,
 			s3_uri=s3_uri,
 			filename=filename,
-			project_id=project_id,
+			project_id=authorized_project,
 		)
 
 		logger.info(f'[{job_id}] Enqueued ingestion job for {filename}')
@@ -179,14 +189,48 @@ async def trigger_ingestion(
 	response_model=IngestJobResponse,
 	summary='Get Job Status',
 )
-async def get_job_status(job_id: str):
+async def get_job_status(
+	job_id: str,
+	authorized_project: Annotated[str, Depends(ProjectAccess('policy:read'))],
+):
 	"""
 	Poll this endpoint to check if parsing/indexing is complete.
 	"""
 	job = await job_store.get_job(job_id)
-	if job is None:
+	if job is None or job.project_id != authorized_project:
 		raise HTTPException(status_code=404, detail='Job not found')
 	return job
+
+
+@app.get(
+	'/v1/documents/{project_id}/{job_id}.pdf',
+	response_class=StreamingResponse,
+	summary='Download Source Document',
+	description='Streams an uploaded PDF to members of the project that owns it.',
+)
+async def get_document(
+	project_id: uuid.UUID,
+	job_id: uuid.UUID,
+	authorized_project: Annotated[str, Depends(ProjectAccess('policy:read'))],
+):
+	document = None
+	if str(project_id) == authorized_project:
+		document = await blob_storage.open_file(f'{project_id}/{job_id}.pdf')
+	if document is None:
+		# Same response for "not yours" and "does not exist", so document IDs can't be probed
+		raise HTTPException(status_code=404, detail='Document not found')
+
+	chunks, size = document
+	return StreamingResponse(
+		chunks,
+		media_type='application/pdf',
+		headers={
+			'Content-Length': str(size),
+			'Content-Disposition': 'inline',
+			'Cache-Control': 'private, no-store',
+			'X-Content-Type-Options': 'nosniff',
+		},
+	)
 
 
 # ==============================================================================
@@ -204,6 +248,7 @@ _debug_chunker = SectionChunker(max_tokens=1000)
 	response_model=list[DocumentChunk],
 	summary='Synchronous Parse & Chunk (Debug)',
 	description='Debug tool: Returns raw chunks without embedding/indexing.',
+	dependencies=[Depends(ProjectAccess('policy:write'))],
 )
 async def preview_ingest(
 	file: Annotated[UploadFile, File(description='PDF to parse')],

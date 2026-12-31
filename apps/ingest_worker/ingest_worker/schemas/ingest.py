@@ -173,6 +173,8 @@ class IngestJobResponse(BaseModel):
 	model_config = ConfigDict(use_enum_values=True)
 
 	job_id: str
+	# Owner of the job. Only members of this project may see its status and results.
+	project_id: str
 	status: IngestStatus
 	message: str | None = None
 

@@ -165,8 +165,9 @@ services:
     image: rustfs/rustfs:1.1.0
     restart: always
     ports:
-      - "9000:9000" # API
-      - "9001:9001" # Console (http://localhost:9001/rustfs/console/)
+      # Localhost only, because the credentials below are public knowledge
+      - "127.0.0.1:9000:9000" # API
+      - "127.0.0.1:9001:9001" # Console (http://localhost:9001/rustfs/console/)
     environment:
       - RUSTFS_ACCESS_KEY=rustfsadmin
       - RUSTFS_SECRET_KEY=rustfsadmin
@@ -196,7 +197,7 @@ services:
         set -e
         rc alias set store http://rustfs:9000 "$$STORE_ACCESS_KEY" "$$STORE_SECRET_KEY"
         rc bucket create "store/$$BUCKET" --ignore-existing
-        rc bucket anonymous set download "store/$$BUCKET"
+        rc bucket anonymous set private "store/$$BUCKET"
 
 # ============================================================================
   # FRONTEND (Next.js Dashboard)

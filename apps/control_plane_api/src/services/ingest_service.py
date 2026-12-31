@@ -24,7 +24,7 @@ class IngestService:
 		to populate the dashboard UI.
 
 		Args:
-		    project_id: Context UUID (currently used for logging/future filtering).
+		    project_id: Only jobs belonging to this project are returned.
 		    limit: Max number of jobs to return.
 
 		Returns:
@@ -41,10 +41,8 @@ class IngestService:
 		# Note: SCAN is safe for production (doesn't block like KEYS)
 		keys: list[str] = []
 		async for key in cache.client.scan_iter(match='ambyte:jobs:*', count=100):
+			# Don't stop at `limit`: the scan spans all projects and jobs expire after 24 hours
 			keys.append(key)
-			# Fetch a buffer to account for potential parsing errors or filtering
-			if len(keys) >= limit * 2:
-				break
 
 		if not keys:
 			return []
@@ -67,6 +65,10 @@ class IngestService:
 
 				# Basic validation: ensure it looks like a job
 				if 'job_id' not in data or 'status' not in data:
+					continue
+
+				# Tenant isolation
+				if data.get('project_id') != str(project_id):
 					continue
 
 				# Map to Pydantic schema

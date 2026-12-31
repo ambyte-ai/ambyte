@@ -40,12 +40,16 @@ class JobStore:
 		"""Namespaces the keys."""
 		return f'ambyte:jobs:{job_id}'
 
-	async def create_job(self, job_id: str, filename: str = 'Unknown Document') -> IngestJobResponse:
+	async def create_job(self, job_id: str, project_id: str, filename: str = 'Unknown Document') -> IngestJobResponse:
 		"""
 		Initializes a new job entry with status QUEUED.
 		"""
 		job = IngestJobResponse(
-			job_id=job_id, status=IngestStatus.QUEUED, message='Job created and queued.', stats={'filename': filename}
+			job_id=job_id,
+			project_id=project_id,
+			status=IngestStatus.QUEUED,
+			message='Job created and queued.',
+			stats={'filename': filename},
 		)
 		await self._save(job)
 		return job

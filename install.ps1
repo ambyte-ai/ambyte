@@ -37,6 +37,24 @@ function Set-Env {
     }
 }
 
+# True if a key is missing, blank, or still a placeholder / publicly known default
+function Test-NeedsValue {
+    param([string]$Key)
+    $found = [regex]::Matches((Get-Content ".env" -Raw), "(?m)^$([regex]::Escape($Key))=([^\r\n]*)")
+    if ($found.Count -eq 0) { return $true }
+    $value = $found[$found.Count - 1].Groups[1].Value.Trim()
+    return ($value -eq "") -or ($value -like "*your_*") -or ($value -in @("minioadmin", "rustfsadmin"))
+}
+
+function New-RandomHex {
+    param([int]$Bytes)
+    $buffer = New-Object byte[] $Bytes
+    $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+    $rng.GetBytes($buffer)
+    $rng.Dispose()
+    return -join ($buffer | ForEach-Object { $_.ToString("x2") })
+}
+
 Write-Header
 
 # 1. Pre-flight checks
@@ -67,10 +85,8 @@ if (-Not (Test-Path ".env")) {
     Copy-Item ".env.example" ".env"
 }
 
-$envContent = Get-Content ".env" -Raw
-
 # 4. Prompt for Clerk Keys (Auth)
-if ($envContent -notmatch "(?m)^NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=pk_") {
+if (Test-NeedsValue "NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY") {
     Write-Host ""
     Write-Host "Ambyte requires Clerk for authentication (https://clerk.com)." -ForegroundColor Yellow
     
@@ -88,33 +104,38 @@ if ($envContent -notmatch "(?m)^NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=pk_") {
     Write-Host "✅ Clerk keys already configured." -ForegroundColor Green
 }
 
-# Refresh Env Content
-$envContent = Get-Content ".env" -Raw
-
 # 5. Generate Cryptographic & Secret Keys
-if ($envContent -notmatch "(?m)^SECRET_KEY=.*[a-zA-Z0-9]") {
-    Write-Host "`n🔐 Generating Cryptographic Audit Keys and Secrets..." -ForegroundColor Green
+if (Test-NeedsValue "SECRET_KEY") {
+    Set-Env "SECRET_KEY" (New-RandomHex 32)
+}
+
+# Object storage credentials. Uploaded documents are only as private as these are.
+if ((Test-NeedsValue "AWS_ACCESS_KEY_ID") -or (Test-NeedsValue "AWS_SECRET_ACCESS_KEY")) {
+    Set-Env "AWS_ACCESS_KEY_ID" "ambyte-$(New-RandomHex 8)"
+    Set-Env "AWS_SECRET_ACCESS_KEY" (New-RandomHex 32)
+    Write-Host "✅ Object storage credentials generated." -ForegroundColor Green
+}
+
+if (Test-NeedsValue "AMBYTE_AUDIT_SYSTEM_PRIVATE_KEY") {
+    Write-Host "`n🔐 Generating Cryptographic Audit Keys..." -ForegroundColor Green
     
     # We pipe the Python script directly into the Docker container's stdin to avoid Windows path/volume mounting quirks
     $pyScript = @"
-import secrets
 from cryptography.hazmat.primitives.asymmetric import ed25519
 from cryptography.hazmat.primitives import serialization
 
 priv = ed25519.Ed25519PrivateKey.generate()
 pub = priv.public_key()
 
-print(secrets.token_urlsafe(32))
 print(priv.private_bytes(encoding=serialization.Encoding.Raw, format=serialization.PrivateFormat.Raw, encryption_algorithm=serialization.NoEncryption()).hex())
 print(pub.public_bytes(encoding=serialization.Encoding.Raw, format=serialization.PublicFormat.Raw).hex())
 "@
 
     $keys = $pyScript | docker run -i --rm python:3.11-slim bash -c "pip install cryptography -q >/dev/null 2>&1 && python -"
     
-    if ($keys.Count -eq 3) {
-        Set-Env "SECRET_KEY" $keys[0]
-        Set-Env "AMBYTE_AUDIT_SYSTEM_PRIVATE_KEY" $keys[1]
-        Set-Env "AMBYTE_SYSTEM_PUBLIC_KEY" $keys[2]
+    if ($keys.Count -eq 2) {
+        Set-Env "AMBYTE_AUDIT_SYSTEM_PRIVATE_KEY" $keys[0]
+        Set-Env "AMBYTE_SYSTEM_PUBLIC_KEY" $keys[1]
         Write-Host "✅ Keys generated successfully." -ForegroundColor Green
     } else {
         Write-Host "❌ Failed to generate keys." -ForegroundColor Red
@@ -143,8 +164,7 @@ while ($true) {
 Write-Host "✅ API is healthy." -ForegroundColor Green
 
 # 8. Bootstrap Database (Creates Admin & Ingest Keys)
-$envContent = Get-Content ".env" -Raw
-if ($envContent -notmatch "(?m)^AMBYTE_API_KEY=sk_live_") {
+if (Test-NeedsValue "AMBYTE_API_KEY") {
     Write-Host "`n🌱 Bootstrapping Database & Generating System API Keys..." -ForegroundColor Green
     
     $initOutput = docker compose -f docker-compose.prod.yml exec -T api uv run python src/scripts/init_db.py
@@ -166,7 +186,7 @@ if ($envContent -notmatch "(?m)^AMBYTE_API_KEY=sk_live_") {
     }
 } else {
     Write-Host "✅ Database already bootstrapped." -ForegroundColor Green
-    $adminKey = [regex]::Match($envContent, '(?m)^AMBYTE_API_KEY=(sk_live_.*)').Groups[1].Value
+    $adminKey = [regex]::Match((Get-Content ".env" -Raw), '(?m)^AMBYTE_API_KEY=(sk_live_.*)').Groups[1].Value
 }
 
 # 9. Build Frontend and Start Workers

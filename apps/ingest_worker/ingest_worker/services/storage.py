@@ -1,4 +1,5 @@
 import logging
+from collections.abc import Iterator
 from typing import Any, BinaryIO
 
 import boto3
@@ -108,6 +109,30 @@ class BlobStorageService:
 		except ClientError as e:
 			logger.error(f'S3 Download Failed for {key}: {e}')
 			raise
+
+	async def open_file(self, key: str) -> tuple[Iterator[bytes], int] | None:
+		"""
+		Opens an object for streaming. Returns (chunks, size in bytes), or None if it does not exist.
+		"""
+		if not self._client:
+			raise RuntimeError('BlobStorageService not initialized.')
+
+		try:
+			response = await run_in_threadpool(self._client.get_object, Bucket=self.bucket_name, Key=key)
+		except ClientError as e:
+			if e.response['Error']['Code'] in ('NoSuchKey', '404'):
+				return None
+			logger.error(f'S3 Read Failed for {key}: {e}')
+			raise
+
+		def chunks() -> Iterator[bytes]:
+			body = response['Body']
+			try:
+				yield from body.iter_chunks(chunk_size=64 * 1024)
+			finally:
+				body.close()
+
+		return chunks(), response['ContentLength']
 
 	def generate_uri(self, key: str) -> str:
 		"""

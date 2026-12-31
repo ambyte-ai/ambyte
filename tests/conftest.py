@@ -14,6 +14,13 @@ _TEST_ENV_VARS = {
 	'AMBYTE_DATABRICKS_LOCAL_MODE': 'false',
 	'AMBYTE_DATABRICKS_GOVERNANCE_CATALOG': 'main',
 	'AMBYTE_DATABRICKS_GOVERNANCE_SCHEMA': 'ambyte_gov',
+	'AMBYTE_INGEST_VOYAGE_API_KEY': 'voyage_test',
+	'AMBYTE_INGEST_OPENAI_API_KEY': 'openai_test',
+	'AMBYTE_INGEST_CONTROL_PLANE_API_KEY': 'sk_ingest_test',
+	'CLERK_ISSUER': 'https://clerk.test',
+	'POSTGRES_SERVER': 'localhost',
+	'POSTGRES_USER': 'test',
+	'POSTGRES_PASSWORD': 'test',
 }
 for k, v in _TEST_ENV_VARS.items():
 	os.environ.setdefault(k, v)

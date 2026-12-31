@@ -68,7 +68,7 @@ async def run_ingest_pipeline(
 	Args:
 	    ctx: ARQ context dictionary (contains initialized pipeline).
 	    job_id: Unique UUID for tracking.
-	    s3_key: Storage key (e.g. "{job_id}.pdf").
+	    s3_key: Storage key (e.g. "{project_id}/{job_id}.pdf").
 	    s3_uri: Full URI for reference (s3://bucket/key).
 	    filename: Original filename for metadata.
 	    project_id: Optional tenant/project scope.
