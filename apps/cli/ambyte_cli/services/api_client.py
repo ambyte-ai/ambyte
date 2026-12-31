@@ -43,7 +43,7 @@ class CloudApiClient:
 			'Authorization': f'Bearer {api_key}',
 			'Content-Type': 'application/json',
 			'X-Ambyte-Project-Id': self.config.cloud.project_id or '',
-			'User-Agent': 'ambyte-cli/0.1.0',
+			'User-Agent': 'ambyte-cli/0.2.0',
 		}
 
 	def _handle_http_error(self, e: httpx.HTTPStatusError):

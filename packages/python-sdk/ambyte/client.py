@@ -31,7 +31,7 @@ class AmbyteClient:
 		self._headers = {
 			'Authorization': f'Bearer {self.settings.api_key_value}',
 			'X-Ambyte-Service': self.settings.service_name,
-			'User-Agent': 'ambyte-python-sdk/0.1.0',
+			'User-Agent': 'ambyte-python-sdk/0.2.0',
 		}
 
 		# Sync Client (for standard blocking code)

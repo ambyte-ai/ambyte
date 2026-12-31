@@ -1,10 +1,10 @@
 [project]
 name = "ambyte-cli"
-version = "0.1.0"
+version = "0.2.0"
 requires-python = ">=3.11"
 dependencies = [
-    "ambyte-sdk>=0.1.0",
-    "ambyte-compiler>=0.1.0",
+    "ambyte-sdk>=0.2.0",
+    "ambyte-compiler>=0.2.0",
     "typer>=0.20.0",
     "rich>=14.2.0",
     "python-dotenv>=1.2.1",
@@ -24,5 +24,8 @@ build-backend = "hatchling.build"
 ambyte-sdk = { workspace = true }
 ambyte-compiler = { workspace = true }
 
-[tool.hatch.build.targets.wheel.force-include]
+# Copied into the source package, from which `uv build` then makes the wheel.
+# (The wheel can't reach outside of the package folder itself.)
+[tool.hatch.build.targets.sdist.force-include]
 "../../policy-library/rego" = "ambyte_cli/rego"
+"../../policy-library/sql_templates" = "ambyte_cli/sql_templates"

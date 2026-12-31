@@ -93,7 +93,7 @@ export function Sidebar() {
 
 			{/* Footer / Version */}
 			<div className="px-6 py-4 border-t border-border/50">
-				<p className="text-xs text-muted-foreground font-mono">{process.env.NEXT_PUBLIC_APP_VERSION || "v0.1.0"}</p>
+				<p className="text-xs text-muted-foreground font-mono">{process.env.NEXT_PUBLIC_APP_VERSION}</p>
 			</div>
 		</div>
 	);

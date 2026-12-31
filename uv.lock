@@ -187,7 +187,7 @@ wheels = [
 
 [[package]]
 name = "ambyte"
-version = "0.1.0"
+version = "0.2.0"
 source = { editable = "packages/ambyte" }
 dependencies = [
     { name = "ambyte-cli" },
@@ -209,7 +209,7 @@ provides-extras = ["databricks"]
 
 [[package]]
 name = "ambyte-audit"
-version = "0.1.0"
+version = "0.2.0"
 source = { virtual = "apps/audit-log" }
 dependencies = [
     { name = "ambyte-schemas" },
@@ -238,7 +238,7 @@ requires-dist = [
 
 [[package]]
 name = "ambyte-cli"
-version = "0.1.0"
+version = "0.2.0"
 source = { editable = "apps/cli" }
 dependencies = [
     { name = "ambyte-compiler" },
@@ -265,7 +265,7 @@ requires-dist = [
 
 [[package]]
 name = "ambyte-compiler"
-version = "0.1.0"
+version = "0.2.0"
 source = { editable = "apps/policy_compiler" }
 dependencies = [
     { name = "ambyte-rules" },
@@ -286,7 +286,7 @@ requires-dist = [
 
 [[package]]
 name = "ambyte-control-plane-api"
-version = "0.1.0"
+version = "0.2.0"
 source = { editable = "apps/control_plane_api" }
 dependencies = [
     { name = "alembic" },
@@ -325,7 +325,7 @@ requires-dist = [
 
 [[package]]
 name = "ambyte-databricks"
-version = "0.1.0"
+version = "0.2.0"
 source = { editable = "connectors/databricks-unity" }
 dependencies = [
     { name = "ambyte-compiler" },
@@ -352,7 +352,7 @@ requires-dist = [
 
 [[package]]
 name = "ambyte-ingest"
-version = "0.1.0"
+version = "0.2.0"
 source = { editable = "apps/ingest_worker" }
 dependencies = [
     { name = "ambyte-schemas" },
@@ -405,7 +405,7 @@ requires-dist = [
 
 [[package]]
 name = "ambyte-platform"
-version = "0.1.0"
+version = "0.2.0"
 source = { virtual = "." }
 dependencies = [
     { name = "ambyte-audit" },
@@ -460,7 +460,7 @@ dev = [
 
 [[package]]
 name = "ambyte-rules"
-version = "0.1.0"
+version = "0.2.0"
 source = { editable = "packages/rules-engine" }
 dependencies = [
     { name = "ambyte-schemas" },
@@ -471,7 +471,7 @@ requires-dist = [{ name = "ambyte-schemas", editable = "schemas" }]
 
 [[package]]
 name = "ambyte-schemas"
-version = "0.1.0"
+version = "0.2.0"
 source = { editable = "schemas" }
 dependencies = [
     { name = "protobuf" },
@@ -500,7 +500,7 @@ dev = [
 
 [[package]]
 name = "ambyte-sdk"
-version = "0.1.0"
+version = "0.2.0"
 source = { editable = "packages/python-sdk" }
 dependencies = [
     { name = "ambyte-rules" },

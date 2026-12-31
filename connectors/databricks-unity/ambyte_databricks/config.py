@@ -145,7 +145,7 @@ class Settings(BaseSettings):
 			client_secret=self.CLIENT_SECRET.get_secret_value() if self.CLIENT_SECRET else None,
 			# User agent helps Ambyte identify traffic source in Databricks audit logs
 			product='ambyte-connector',
-			product_version='0.1.0',
+			product_version='0.2.0',
 		)
 
 		logger.info(f'Initializing Databricks Client for host: {self.HOST}')

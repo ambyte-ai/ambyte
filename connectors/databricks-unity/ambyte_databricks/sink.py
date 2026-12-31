@@ -39,7 +39,7 @@ class AmbyteSink:
 			base_url=str(settings.CONTROL_PLANE_URL).rstrip('/'),
 			headers={
 				'Authorization': f'Bearer {settings.control_plane_api_key_val}',
-				'User-Agent': 'ambyte-connector-databricks/0.1.0',
+				'User-Agent': 'ambyte-connector-databricks/0.2.0',
 				'Content-Type': 'application/json',
 			},
 			timeout=30.0,  # Generous timeout for batch operations
