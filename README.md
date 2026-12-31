@@ -40,6 +40,8 @@ curl -fsSL https://raw.githubusercontent.com/ambyte-ai/ambyte/master/install.sh 
 irm https://raw.githubusercontent.com/ambyte-ai/ambyte/master/install.ps1 | iex
 ```
 
+To upgrade, run the same command again from the same folder. Your configuration and data are kept.
+
 ### Install the CLI & SDK
 ```bash
 pip install ambyte

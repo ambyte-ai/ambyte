@@ -13,7 +13,7 @@ services:
   # CONTROL PLANE (Management API)
   # ============================================================================
   api:
-    image: ${DOCKERHUB_USERNAME:-ambyte}/ambyte-api:${TAG:-latest}
+    image: ${DOCKERHUB_USERNAME:-enzofanaccount}/ambyte-api:${TAG:-latest}
     restart: unless-stopped
     ports:
       - "8000:8000"
@@ -22,7 +22,7 @@ services:
     environment:
       - POSTGRES_SERVER=db
       - POSTGRES_USER=${POSTGRES_USER:-postgres}
-      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-postgres}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env, or run the installer}
       - POSTGRES_DB=${POSTGRES_DB:-ambyte}
       - REDIS_HOST=redis
     depends_on:
@@ -41,13 +41,13 @@ services:
   # AUDIT WORKER
   # ============================================================================
   audit-worker:
-    image: ${DOCKERHUB_USERNAME:-ambyte}/ambyte-audit-worker:${TAG:-latest}
+    image: ${DOCKERHUB_USERNAME:-enzofanaccount}/ambyte-audit-worker:${TAG:-latest}
     restart: unless-stopped
     env_file:
       - .env
     environment:
       - AMBYTE_AUDIT_REDIS_URL=redis://redis:6379/0
-      - AMBYTE_AUDIT_DATABASE_URL=postgresql+psycopg://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@db:5432/${POSTGRES_DB:-ambyte}
+      - AMBYTE_AUDIT_DATABASE_URL=postgresql+psycopg://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env, or run the installer}@db:5432/${POSTGRES_DB:-ambyte}
     depends_on:
       redis:
         condition: service_healthy
@@ -64,7 +64,7 @@ services:
   # INGEST API & WORKER
   # ============================================================================
   ingest-api:
-    image: ${DOCKERHUB_USERNAME:-ambyte}/ambyte-ingest:${TAG:-latest}
+    image: ${DOCKERHUB_USERNAME:-enzofanaccount}/ambyte-ingest:${TAG:-latest}
     restart: unless-stopped
     ports:
       - "8001:8000"
@@ -86,7 +86,7 @@ services:
     command: uv run uvicorn ingest_worker.main:app --host 0.0.0.0 --port 8000
 
   ingest-worker:
-    image: ${DOCKERHUB_USERNAME:-ambyte}/ambyte-ingest:${TAG:-latest}
+    image: ${DOCKERHUB_USERNAME:-enzofanaccount}/ambyte-ingest:${TAG:-latest}
     restart: unless-stopped
     env_file:
       - .env

@@ -43,7 +43,7 @@ function Test-NeedsValue {
     $found = [regex]::Matches((Get-Content ".env" -Raw), "(?m)^$([regex]::Escape($Key))=([^\r\n]*)")
     if ($found.Count -eq 0) { return $true }
     $value = $found[$found.Count - 1].Groups[1].Value.Trim()
-    return ($value -eq "") -or ($value -like "*your_*") -or ($value -in @("minioadmin", "rustfsadmin"))
+    return ($value -eq "") -or ($value -like "*your_*") -or ($value -in @("minioadmin", "rustfsadmin", "postgres"))
 }
 
 function New-RandomHex {
@@ -109,6 +109,11 @@ if (Test-NeedsValue "SECRET_KEY") {
     Set-Env "SECRET_KEY" (New-RandomHex 32)
 }
 
+if (Test-NeedsValue "POSTGRES_PASSWORD") {
+    Set-Env "POSTGRES_PASSWORD" (New-RandomHex 32)
+    Write-Host "✅ Database password generated." -ForegroundColor Green
+}
+
 # Object storage credentials. Uploaded documents are only as private as these are.
 if ((Test-NeedsValue "AWS_ACCESS_KEY_ID") -or (Test-NeedsValue "AWS_SECRET_ACCESS_KEY")) {
     Set-Env "AWS_ACCESS_KEY_ID" "ambyte-$(New-RandomHex 8)"
@@ -145,11 +150,37 @@ print(pub.public_bytes(encoding=serialization.Encoding.Raw, format=serialization
     Write-Host "✅ Cryptographic keys already configured." -ForegroundColor Green
 }
 
-# 6. Start Backend Services
+# 6. Download Images
+# `up` alone never refreshes an image that already exists locally, so updates would be missed
+Write-Host "`n⬇️  Downloading the latest images..." -ForegroundColor Green
+docker compose -f docker-compose.prod.yml pull --ignore-buildable
+if ($LASTEXITCODE -ne 0) {
+    Write-Host "❌ Could not download the Ambyte images. Nothing was restarted; please re-run this installer." -ForegroundColor Red
+    exit 1
+}
+
+# 7. Start Backend Services
 Write-Host "`n🚀 Starting database and core APIs..." -ForegroundColor Green
+docker compose -f docker-compose.prod.yml up -d --wait db
+
+# Postgres ignores POSTGRES_PASSWORD once its volume exists, so apply the .env value to the database itself.
+# Connections from inside the container are trusted, so this works whatever the current password is.
+# (The command avoids double quotes because Windows PowerShell strips them from native arguments.)
+$attempt = 0
+while ($true) {
+    "ALTER ROLE CURRENT_USER PASSWORD :'pw';" | docker compose -f docker-compose.prod.yml exec -T db sh -c 'IFS=; set -f; psql -q -v ON_ERROR_STOP=1 -v pw=$POSTGRES_PASSWORD -h 127.0.0.1 -U ${POSTGRES_USER:-postgres} -d postgres'
+    if ($LASTEXITCODE -eq 0) { break }
+    $attempt++
+    if ($attempt -ge 10) {
+        Write-Host "❌ Could not set the database password." -ForegroundColor Red
+        exit 1
+    }
+    Start-Sleep -Seconds 2
+}
+
 docker compose -f docker-compose.prod.yml up -d db redis qdrant rustfs create-bucket api
 
-# 7. Wait for API to be ready
+# 8. Wait for API to be ready
 Write-Host "⏳ Waiting for database migrations and API to boot (this may take a moment)..." -ForegroundColor Yellow
 while ($true) {
     try {
@@ -163,15 +194,16 @@ while ($true) {
 }
 Write-Host "✅ API is healthy." -ForegroundColor Green
 
-# 8. Bootstrap Database (Creates Admin & Ingest Keys)
+# 9. Bootstrap Database (Creates Admin & Ingest Keys)
 if (Test-NeedsValue "AMBYTE_API_KEY") {
     Write-Host "`n🌱 Bootstrapping Database & Generating System API Keys..." -ForegroundColor Green
     
     $initOutput = docker compose -f docker-compose.prod.yml exec -T api uv run python src/scripts/init_db.py
     $joinedOutput = $initOutput -join "`n"
     
-    $adminKeyMatch = [regex]::Match($joinedOutput, 'sk_live_[a-zA-Z0-9_-]+')
-    $ingestKeyMatch = [regex]::Match($joinedOutput, 'sk_ingest_[a-zA-Z0-9_-]+')
+    # Full-length keys only: SQL logging (ENVIRONMENT=local) also prints shortened key prefixes
+    $adminKeyMatch = [regex]::Match($joinedOutput, 'sk_live_[a-zA-Z0-9_-]{40,}')
+    $ingestKeyMatch = [regex]::Match($joinedOutput, 'sk_ingest_[a-zA-Z0-9_-]{40,}')
 
     if ($adminKeyMatch.Success) {
         $adminKey = $adminKeyMatch.Value
@@ -189,7 +221,7 @@ if (Test-NeedsValue "AMBYTE_API_KEY") {
     $adminKey = [regex]::Match((Get-Content ".env" -Raw), '(?m)^AMBYTE_API_KEY=(sk_live_.*)').Groups[1].Value
 }
 
-# 9. Build Frontend and Start Workers
+# 10. Build Frontend and Start Workers
 Write-Host "`n🏗️ Building Next.js Dashboard (Baking in Clerk Keys)..." -ForegroundColor Green
 docker compose -f docker-compose.prod.yml build web
 

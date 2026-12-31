@@ -61,7 +61,7 @@ needs_value() {
     local val
     val=$(sed -n "s/^$1=//p" .env | tail -n 1 | tr -d '\r')
     case "$val" in
-        ""|*your_*|minioadmin|rustfsadmin) return 0 ;;
+        ""|*your_*|minioadmin|rustfsadmin|postgres) return 0 ;;
         *) return 1 ;;
     esac
 }
@@ -92,6 +92,11 @@ fi
 # 5. Generate Cryptographic & Secret Keys (Zero-dependency via ephemeral Docker)
 if needs_value SECRET_KEY; then
     set_env "SECRET_KEY" "$(random_hex 32)"
+fi
+
+if needs_value POSTGRES_PASSWORD; then
+    set_env "POSTGRES_PASSWORD" "$(random_hex 32)"
+    echo -e "✅ Database password generated."
 fi
 
 # Object storage credentials. Uploaded documents are only as private as these are.
@@ -126,12 +131,35 @@ else
     echo -e "✅ Cryptographic keys already configured."
 fi
 
-# 6. Start Backend Services
+# 6. Download Images
+# `up` alone never refreshes an image that already exists locally, so updates would be missed
+echo -e "\n⬇️  Downloading the latest images..."
+if ! docker compose -f docker-compose.prod.yml pull --ignore-buildable; then
+    echo -e "${RED}Error: Could not download the Ambyte images. Nothing was restarted; please re-run this installer.${NC}"
+    exit 1
+fi
+
+# 7. Start Backend Services
 echo -e "\n🚀 Starting database and core APIs..."
+docker compose -f docker-compose.prod.yml up -d --wait db
+
+# Postgres ignores POSTGRES_PASSWORD once its volume exists, so apply the .env value to the database itself.
+# Connections from inside the container are trusted, so this works whatever the current password is.
+attempt=0
+until echo "ALTER ROLE CURRENT_USER PASSWORD :'pw';" | docker compose -f docker-compose.prod.yml exec -T db sh -c \
+    'IFS=; set -f; psql -q -v ON_ERROR_STOP=1 -v pw=$POSTGRES_PASSWORD -h 127.0.0.1 -U ${POSTGRES_USER:-postgres} -d postgres'; do
+    attempt=$((attempt + 1))
+    if [ "$attempt" -ge 10 ]; then
+        echo -e "${RED}Error: Could not set the database password.${NC}"
+        exit 1
+    fi
+    sleep 2
+done
+
 # We start everything except 'web' so Next.js build doesn't happen yet
 docker compose -f docker-compose.prod.yml up -d db redis qdrant rustfs create-bucket api
 
-# 7. Wait for API to be ready (which means migrations are done)
+# 8. Wait for API to be ready (which means migrations are done)
 echo -e "⏳ Waiting for database migrations and API to boot (this may take a moment)..."
 # We loop until the /ping endpoint returns HTTP 200
 while ! curl -s -o /dev/null -w "%{http_code}" http://localhost:8000/ping | grep -q "200"; do
@@ -139,13 +167,14 @@ while ! curl -s -o /dev/null -w "%{http_code}" http://localhost:8000/ping | grep
 done
 echo -e "✅ API is healthy."
 
-# 8. Bootstrap Database (Creates Admin & Ingest Keys)
+# 9. Bootstrap Database (Creates Admin & Ingest Keys)
 if needs_value AMBYTE_API_KEY; then
     echo -e "\n🌱 Bootstrapping Database & Generating System API Keys..."
     INIT_OUTPUT=$(docker compose -f docker-compose.prod.yml exec -T api uv run python src/scripts/init_db.py < /dev/null)
 
-    ADMIN_API_KEY=$(echo "$INIT_OUTPUT" | grep -o 'sk_live_[a-zA-Z0-9_-]*' | head -n 1)
-    INGEST_API_KEY=$(echo "$INIT_OUTPUT" | grep -o 'sk_ingest_[a-zA-Z0-9_-]*' | head -n 1)
+    # Full-length keys only: SQL logging (ENVIRONMENT=local) also prints shortened key prefixes
+    ADMIN_API_KEY=$(echo "$INIT_OUTPUT" | grep -oE 'sk_live_[a-zA-Z0-9_-]{40,}' | head -n 1)
+    INGEST_API_KEY=$(echo "$INIT_OUTPUT" | grep -oE 'sk_ingest_[a-zA-Z0-9_-]{40,}' | head -n 1)
 
     if [ -n "$ADMIN_API_KEY" ]; then
         set_env "AMBYTE_API_KEY" "$ADMIN_API_KEY"
@@ -160,7 +189,7 @@ else
     ADMIN_API_KEY=$(grep "^AMBYTE_API_KEY=" .env | cut -d '=' -f2)
 fi
 
-# 9. Build Frontend and Start Workers
+# 10. Build Frontend and Start Workers
 echo -e "\n🏗️ Building Next.js Dashboard (Baking in Clerk Keys)..."
 # Now we build the web container. It will pull the Clerk keys from the .env we just updated.
 docker compose -f docker-compose.prod.yml build web
