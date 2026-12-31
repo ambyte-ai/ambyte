@@ -140,6 +140,15 @@ jobs:
           uv build --package ambyte-cli
           uv build --package ambyte
 
+      - name: Check that the packages work in a clean environment
+        # The workspace hides packaging mistakes, such as missing dependencies
+        run: |
+          uv venv --seed /tmp/clean
+          /tmp/clean/bin/pip install $(ls dist/*.whl | grep -v databricks)
+          cd /tmp
+          /tmp/clean/bin/python -c "from ambyte import guard, trace"
+          /tmp/clean/bin/ambyte --help
+
       - name: Publish to PyPI
         # This official action leverages the `id-token` permission above to authenticate securely
         # without you needing to manage passwords. It uploads all files in `dist/` simultaneously.

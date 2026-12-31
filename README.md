@@ -60,11 +60,7 @@ ambyte init   # Scaffold your local policy workspace
 Once configured, enforcing compliance in your Python applications or Airflow pipelines requires just one line of code.
 
 ```python
-import ambyte
 from ambyte import guard, trace
-
-# Initialize the SDK (Reads AMBYTE_API_KEY from environment)
-ambyte.init()
 
 # 1. Block unauthorized access based on purpose limitation or geofencing
 @guard(resource="urn:snowflake:prod:sales_data", action="read", context={"purpose": "marketing"})

@@ -12,11 +12,10 @@ pip install ambyte
 
 ## Quick Start
 
-```python
-import ambyte
-from ambyte import guard, trace
+Run `ambyte login`, or set `AMBYTE_API_KEY` on servers. The SDK picks it up by itself.
 
-ambyte.init()
+```python
+from ambyte import guard, trace
 
 @guard(resource="urn:snowflake:prod:sales_data", action="read", context={"purpose": "marketing"})
 def fetch_sales_data():

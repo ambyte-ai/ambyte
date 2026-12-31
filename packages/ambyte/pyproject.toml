@@ -20,6 +20,7 @@ databricks = ["ambyte-databricks>=0.1.0"]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
-# Crucial: Tells hatchling not to look for a source folder
+# This package only bundles dependencies. The `ambyte` module comes from ambyte-sdk, so nothing
+# may be shipped here: a second ambyte/__init__.py would overwrite the real one.
 [tool.hatch.build.targets.wheel]
-packages = ["ambyte"]
+bypass-selection = true

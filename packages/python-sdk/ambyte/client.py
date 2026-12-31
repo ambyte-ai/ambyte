@@ -24,6 +24,9 @@ class AmbyteClient:
 	def __init__(self):
 		self.settings = get_config()
 
+		if self.settings.is_remote and not self.settings.api_key_value:
+			logger.warning('No Ambyte API key found. Set AMBYTE_API_KEY or run `ambyte login`.')
+
 		# Headers for all requests
 		self._headers = {
 			'Authorization': f'Bearer {self.settings.api_key_value}',

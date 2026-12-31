@@ -7,7 +7,6 @@ import platform
 from pathlib import Path
 from typing import Annotated
 
-import ambyte
 import httpx
 import typer
 from ambyte.client import AmbyteClient
@@ -19,7 +18,7 @@ from ambyte_cli.services.loader import ObligationLoader
 from ambyte_cli.services.oidc import OidcService
 from ambyte_cli.services.sync import SyncService
 from ambyte_cli.ui.console import console
-from pydantic import HttpUrl
+from pydantic import HttpUrl, SecretStr
 from rich.panel import Panel
 from rich.progress import Progress, SpinnerColumn, TextColumn
 from rich.prompt import Confirm, IntPrompt, Prompt
@@ -403,8 +402,8 @@ def pull(
 		sdk_cfg = get_sdk_config()
 		sdk_cfg.control_plane_url = HttpUrl(str(config.cloud.url))
 
-		# Initialize SDK singleton with the key
-		ambyte.init(api_key=api_key)
+		if api_key:
+			sdk_cfg.api_key = SecretStr(api_key)
 
 		client = AmbyteClient.get_instance()
 		sync_svc = SyncService(config, client)

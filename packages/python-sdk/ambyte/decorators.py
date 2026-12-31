@@ -10,6 +10,9 @@ from ambyte.exceptions import AmbyteAccessDenied
 
 logger = logging.getLogger('ambyte.decorators')
 
+# The engine and client are looked up when a decorated function runs, not when it is defined.
+# Importing a module that uses these decorators must not fix the configuration in place.
+
 # Type alias for the resource argument.
 # It can be a static string ("urn:s3:my-bucket")
 # Or a lambda function extracting it from args (lambda id, **kw: f"urn:user:{id}")
@@ -60,8 +63,6 @@ def guard(resource: ResourceResolver, action: str = 'use', context: dict[str, An
 	"""  # noqa: E101
 
 	def decorator(func: Callable):
-		engine = get_decision_engine()
-
 		# ----------------------------------------------------------------------
 		# ASYNC WRAPPER
 		# ----------------------------------------------------------------------
@@ -72,7 +73,9 @@ def guard(resource: ResourceResolver, action: str = 'use', context: dict[str, An
 				urn = _resolve_resource(resource, args, kwargs)
 
 				# Non-blocking check
-				allowed = await engine.check_access_async(resource_urn=urn, action=action, context=context)
+				allowed = await get_decision_engine().check_access_async(
+					resource_urn=urn, action=action, context=context
+				)
 
 				if not allowed:
 					msg = f"Ambyte Policy blocked action '{action}' on '{urn}'"
@@ -94,7 +97,7 @@ def guard(resource: ResourceResolver, action: str = 'use', context: dict[str, An
 				urn = _resolve_resource(resource, args, kwargs)
 
 				# Blocking check
-				allowed = engine.check_access(resource_urn=urn, action=action, context=context)
+				allowed = get_decision_engine().check_access(resource_urn=urn, action=action, context=context)
 
 				if not allowed:
 					msg = f"Ambyte Policy blocked action '{action}' on '{urn}'"
@@ -120,8 +123,6 @@ def audit(resource: ResourceResolver, action: str = 'use'):
 	"""
 
 	def decorator(func: Callable):
-		client = get_client()
-
 		if inspect.iscoroutinefunction(func):
 
 			@wraps(func)
@@ -132,7 +133,7 @@ def audit(resource: ResourceResolver, action: str = 'use'):
 				# 2. Log Success (Fire and forget)
 				try:
 					urn = _resolve_resource(resource, args, kwargs)
-					client.log_access(urn, action, allowed=True)
+					get_client().log_access(urn, action, allowed=True)
 				except Exception as e:
 					logger.warning(f'Audit decorator failed to log access: {e}')  # pylint: disable=logging-fstring-interpolation
 
@@ -148,7 +149,7 @@ def audit(resource: ResourceResolver, action: str = 'use'):
 			# 2. Log Success
 			try:
 				urn = _resolve_resource(resource, args, kwargs)
-				client.log_access(urn, action, allowed=True)
+				get_client().log_access(urn, action, allowed=True)
 			except Exception as e:
 				logger.warning(f'Audit decorator failed to log access: {e}')  # pylint: disable=logging-fstring-interpolation
 

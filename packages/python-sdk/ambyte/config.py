@@ -1,9 +1,29 @@
+import logging
 from enum import StrEnum
 from functools import lru_cache
+from pathlib import Path
 from typing import Annotated, Any
 
+import yaml
 from pydantic import Field, HttpUrl, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+logger = logging.getLogger('ambyte')
+
+
+def _api_key_from_login() -> SecretStr | None:
+	"""
+	Reads the key saved by `ambyte login`. Only used when AMBYTE_API_KEY is not set.
+	"""
+	try:
+		credentials = Path.home() / '.ambyte' / 'credentials'
+		return SecretStr(yaml.safe_load(credentials.read_text(encoding='utf-8'))['default']['api_key'])
+	except (FileNotFoundError, RuntimeError):
+		return None  # Never logged in, or no home directory (common in containers)
+	except Exception as e:
+		# Only the error type: the message could quote the key
+		logger.warning('Ignoring unreadable ~/.ambyte/credentials (%s). Run `ambyte login` again.', type(e).__name__)
+		return None
 
 
 class AmbyteMode(StrEnum):
@@ -33,13 +53,10 @@ class AmbyteSettings(BaseSettings):
 	# ==========================================================================
 	# Connectivity
 	# ==========================================================================
-	api_key: Annotated[
-		SecretStr | None,
-		Field(
-			default=None,
-			description='Authentication token for the Ambyte Control Plane.',
-		),
-	] = None
+	api_key: SecretStr | None = Field(
+		default_factory=_api_key_from_login,
+		description='Authentication token for the Ambyte Control Plane.',
+	)
 	control_plane_url: Annotated[
 		HttpUrl,
 		Field(

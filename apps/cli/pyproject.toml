@@ -8,6 +8,9 @@ dependencies = [
     "typer>=0.20.0",
     "rich>=14.2.0",
     "python-dotenv>=1.2.1",
+    "pyyaml>=6.0",
+    "httpx>=0.28.1",
+    "cryptography>=42.0.0",
 ]
 
 [project.scripts]
