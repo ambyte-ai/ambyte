@@ -22,6 +22,10 @@ def fetch_sales_data():
     return db.query("SELECT * FROM sales_data")
 ```
 
+- If a policy denies access, `guard` raises `AmbyteAccessDenied`.
+- If the API key is missing or rejected, it raises `AmbyteRequestRejected`. To develop without a server, set `AMBYTE_MODE=OFF`.
+- If the Control Plane is down, access is allowed and a warning is logged. Set `AMBYTE_FAIL_OPEN=false` to block instead.
+
 ## Optional Extras
 
 ```bash

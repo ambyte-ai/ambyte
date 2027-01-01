@@ -7,7 +7,7 @@ from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
-from src.api.deps import get_current_user, get_current_user_project
+from src.api.deps import get_current_project, get_current_user, get_current_user_project
 from src.core import security
 from src.core.cache import cache
 from src.db.models.auth import ApiKey, User
@@ -233,18 +233,24 @@ async def delete_project(
 	await db.commit()
 
 
-@router.head('/{project_id}/status', summary='Get Policy Version Hash')
-async def get_policy_version(
-	project_id: UUID,
-	response: Response,
-	project: Annotated[Project, Depends(get_current_user_project)],
-):
+async def _policy_version_response(project: Project) -> Response:
 	version = await cache.client.get(f'project_policy_version:{project.id}')
-	if version:
-		response.headers['X-Ambyte-Policy-Version'] = version
-	else:
-		response.headers['X-Ambyte-Policy-Version'] = ''
-	return Response(status_code=status.HTTP_200_OK)
+	return Response(headers={'X-Ambyte-Policy-Version': version or ''})
+
+
+# Must come before '/{project_id}/status', which would take "me" for a project ID
+@router.head(
+	'/me/status',
+	summary="Get Policy Version Hash of the API key's project",
+	description='The SDK polls this to find out when its cached decisions are outdated.',
+)
+async def get_own_policy_version(project: Annotated[Project, Depends(get_current_project)]):
+	return await _policy_version_response(project)
+
+
+@router.head('/{project_id}/status', summary='Get Policy Version Hash')
+async def get_policy_version(project_id: UUID, project: Annotated[Project, Depends(get_current_user_project)]):
+	return await _policy_version_response(project)
 
 
 # ==============================================================================

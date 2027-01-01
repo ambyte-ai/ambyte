@@ -1,9 +1,16 @@
+import json
 import os
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest import mock
 
+import httpx
 import pytest
+from ambyte.client import AmbyteClient
 from ambyte.config import reset_config
 from ambyte.core.decision import DecisionEngine
+from ambyte.core.watcher import VERSION_HEADER, PolicyWatcher
 
 
 @pytest.fixture(autouse=True)
@@ -14,6 +21,39 @@ def clean_state():
 	yield
 	DecisionEngine._instance = None
 	reset_config()
+
+
+@pytest.fixture
+def watcher():
+	return PolicyWatcher(mock.MagicMock())
+
+
+def invalidations(watcher, answers):
+	"""Polls once per answer (a version, status code or error). Returns how often each dropped the cache."""
+	queue = iter(answers)
+
+	def handler(request):
+		answer = next(queue)
+		if isinstance(answer, Exception):
+			raise answer
+		if isinstance(answer, int):
+			return httpx.Response(answer)
+		return httpx.Response(200, headers={VERSION_HEADER: answer})
+
+	counts = []
+	with httpx.Client(transport=httpx.MockTransport(handler), base_url='http://test') as client:
+		for _ in answers:
+			watcher.decision_engine.reset_mock()
+			watcher._poll(client)
+			counts.append(watcher.decision_engine.invalidate_cache.call_count)
+	return counts
+
+
+def wait_until(condition):
+	deadline = time.monotonic() + 5
+	while not condition():
+		assert time.monotonic() < deadline, 'Timed out'
+		time.sleep(0.02)
 
 
 class TestPolicyWatcher:
@@ -42,107 +82,108 @@ class TestPolicyWatcher:
 			engine = DecisionEngine.get_instance()
 			assert engine._watcher is None
 
-	@pytest.mark.asyncio
-	async def test_watcher_detects_version_change(self):
-		"""Verify PolicyWatcher calls invalidate_cache when version changes."""
-		from ambyte.core.watcher import PolicyWatcher
+	def test_checks_the_version_with_the_api_key(self, watcher):
+		requests = []
 
-		# Create mock decision engine
-		mock_engine = mock.MagicMock()
-		mock_engine.invalidate_cache = mock.MagicMock()
+		def handler(request):
+			requests.append(request)
+			return httpx.Response(200, headers={VERSION_HEADER: 'v1'})
 
-		with mock.patch.dict(os.environ, {'AMBYTE_API_KEY': 'test_key'}):
-			watcher = PolicyWatcher(mock_engine)
-			watcher._current_version = 'old-version-uuid'
+		with httpx.Client(transport=httpx.MockTransport(handler), base_url='http://test') as client:
+			watcher._poll(client)
 
-			# Mock the HTTP response
-			mock_response = mock.MagicMock()
-			mock_response.status_code = 200
-			mock_response.headers = {'X-Ambyte-Policy-Version': 'new-version-uuid'}
+		assert requests[0].method == 'HEAD'
+		assert requests[0].url.path == '/v1/projects/me/status'
 
-			with mock.patch('httpx.AsyncClient') as mock_client_class:
-				mock_client = mock.AsyncMock()
-				mock_client.head = mock.AsyncMock(return_value=mock_response)
-				mock_client.__aenter__ = mock.AsyncMock(return_value=mock_client)
-				mock_client.__aexit__ = mock.AsyncMock(return_value=None)
-				mock_client_class.return_value = mock_client
+	def test_drops_cached_decisions_only_when_the_version_changes(self, watcher):
+		# The first version counts as a change: earlier decisions may be based on an older one
+		assert invalidations(watcher, ['', '', 'v1', 'v1', 'v2']) == [1, 0, 1, 0, 1]
 
-				await watcher._check_version()
+	def test_recovering_from_an_outage_drops_decisions(self, watcher, caplog):
+		"""Access that was allowed because of the outage must not outlive it, even if no policy changed."""
+		assert invalidations(watcher, ['v1', 503, httpx.ConnectError('down'), 'v1', 'v1']) == [1, 0, 0, 1, 0]
+		assert caplog.text.count('Could not check for policy changes') == 1
 
-				# Verify cache was invalidated
-				mock_engine.invalidate_cache.assert_called_once()
-				assert watcher._current_version == 'new-version-uuid'
+	@pytest.mark.parametrize('status', [401, 403])
+	def test_revoked_key_drops_decisions(self, watcher, status):
+		assert invalidations(watcher, ['v1', status]) == [1, 1]
 
-	@pytest.mark.asyncio
-	async def test_watcher_no_invalidation_on_same_version(self):
-		"""Verify PolicyWatcher does NOT invalidate cache when version is unchanged."""
-		from ambyte.core.watcher import PolicyWatcher
+	def test_older_server_without_the_endpoint(self, watcher):
+		assert invalidations(watcher, [422, 422]) == [0, 0]
 
-		mock_engine = mock.MagicMock()
-		mock_engine.invalidate_cache = mock.MagicMock()
+	def test_warning_does_not_show_the_key(self, watcher, caplog):
+		"""httpx quotes a key that contains a line break."""
+		invalidations(watcher, [httpx.LocalProtocolError("Illegal header value b'Bearer sk_live_secret'")])
+		assert 'LocalProtocolError' in caplog.text
+		assert 'sk_live_secret' not in caplog.text
 
-		with mock.patch.dict(os.environ, {'AMBYTE_API_KEY': 'test_key'}):
-			watcher = PolicyWatcher(mock_engine)
-			watcher._current_version = 'same-version-uuid'
+	def test_runs_in_sync_programs(self, monkeypatch):
+		"""The whole path: a real server, no event loop, and a policy change that reaches `check_access`."""
+		state = {'version': 'v1', 'allowed': True, 'keys': set()}
 
-			mock_response = mock.MagicMock()
-			mock_response.status_code = 200
-			mock_response.headers = {'X-Ambyte-Policy-Version': 'same-version-uuid'}
+		class Handler(BaseHTTPRequestHandler):
+			def do_HEAD(self):
+				state['keys'].add(self.headers['Authorization'])
+				self.send_response(200)
+				self.send_header(VERSION_HEADER, state['version'])
+				self.end_headers()
 
-			with mock.patch('httpx.AsyncClient') as mock_client_class:
-				mock_client = mock.AsyncMock()
-				mock_client.head = mock.AsyncMock(return_value=mock_response)
-				mock_client.__aenter__ = mock.AsyncMock(return_value=mock_client)
-				mock_client.__aexit__ = mock.AsyncMock(return_value=None)
-				mock_client_class.return_value = mock_client
+			def do_POST(self):
+				self.rfile.read(int(self.headers['Content-Length']))
+				body = json.dumps({'allowed': state['allowed']}).encode()
+				self.send_response(200)
+				self.send_header('Content-Length', str(len(body)))
+				self.end_headers()
+				self.wfile.write(body)
 
-				await watcher._check_version()
+			def log_message(self, *args):
+				pass
 
-				# Verify cache was NOT invalidated
-				mock_engine.invalidate_cache.assert_not_called()
+		server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+		threading.Thread(target=server.serve_forever, daemon=True).start()
+		monkeypatch.setenv('AMBYTE_CONTROL_PLANE_URL', f'http://127.0.0.1:{server.server_port}')
+		monkeypatch.setenv('AMBYTE_POLICY_POLL_INTERVAL', '0.05')
+		monkeypatch.setattr(AmbyteClient, '_instance', None)
+		reset_config()
 
-	@pytest.mark.asyncio
-	async def test_watcher_first_check_no_invalidation(self):
-		"""Verify first version check does not invalidate (no previous version)."""
-		from ambyte.core.watcher import PolicyWatcher
+		engine = DecisionEngine()
+		try:
+			assert engine.check_access('urn:test', 'read') is True
+			thread = engine._watcher._thread
+			wait_until(lambda: engine._watcher._current_version == 'v1')
+			assert engine.check_access('urn:test', 'read') is True
 
-		mock_engine = mock.MagicMock()
-		mock_engine.invalidate_cache = mock.MagicMock()
+			state['allowed'] = False
+			assert engine.check_access('urn:test', 'read') is True  # Still cached
+			state['version'] = 'v2'
+			wait_until(lambda: engine.check_access('urn:test', 'read') is False)
 
-		with mock.patch.dict(os.environ, {'AMBYTE_API_KEY': 'test_key'}):
-			watcher = PolicyWatcher(mock_engine)
-			assert watcher._current_version is None
+			assert engine._watcher._thread is thread  # Not one thread per check
+			assert state['keys'] == {'Bearer sk_test_mock_key'}
+		finally:
+			engine._watcher.stop()
+			server.shutdown()
+			server.server_close()
+		thread.join(timeout=2)
+		assert not thread.is_alive()
 
-			mock_response = mock.MagicMock()
-			mock_response.status_code = 200
-			mock_response.headers = {'X-Ambyte-Policy-Version': 'first-version'}
-
-			with mock.patch('httpx.AsyncClient') as mock_client_class:
-				mock_client = mock.AsyncMock()
-				mock_client.head = mock.AsyncMock(return_value=mock_response)
-				mock_client.__aenter__ = mock.AsyncMock(return_value=mock_client)
-				mock_client.__aexit__ = mock.AsyncMock(return_value=None)
-				mock_client_class.return_value = mock_client
-
-				await watcher._check_version()
-
-				# No invalidation on first check
-				mock_engine.invalidate_cache.assert_not_called()
-				assert watcher._current_version == 'first-version'
-
-	def test_watcher_start_stop(self):
-		"""Verify watcher can be started and stopped."""
-		from ambyte.core.watcher import PolicyWatcher
-
-		mock_engine = mock.MagicMock()
-		watcher = PolicyWatcher(mock_engine)
-
-		# Without event loop, start should be a no-op
+	def test_restarts_if_its_thread_is_gone(self, watcher, monkeypatch):
+		"""As happens in the worker processes of Gunicorn and Celery, which are forked."""
+		watcher.config.policy_poll_interval = 60
+		monkeypatch.setattr(watcher, '_poll', lambda client: None)
 		watcher.start()
-		assert watcher._running is False  # No event loop
+		first = watcher._thread
+		watcher._stop_event.set()
+		first.join(timeout=2)
 
+		watcher.start()
+		assert watcher._thread is not first
+		assert watcher._thread.is_alive()
 		watcher.stop()
-		assert watcher._running is False
+
+	def test_interval_of_zero_turns_it_off(self, watcher):
+		watcher.start()
+		assert watcher._thread is None
 
 
 class TestDecisionEngineInvalidateCache:
@@ -185,3 +226,20 @@ class TestDecisionEngineInvalidateCache:
 			# Third call - hits network again
 			engine.check_access('urn:test', 'read')
 			assert mock_client.check_permission.call_count == 2
+
+	def test_answer_that_was_under_way_is_not_cached(self):
+		"""The policies change while the server is still answering: that answer may be outdated."""
+		engine = DecisionEngine.get_instance()
+
+		def outdated(**kwargs):
+			engine.invalidate_cache()
+			return True
+
+		with mock.patch('ambyte.core.decision.get_client') as mock_get_client:
+			check = mock_get_client.return_value.check_permission
+			check.side_effect = outdated
+			assert engine.check_access('urn:test', 'read') is True
+
+			check.side_effect = None
+			check.return_value = False
+			assert engine.check_access('urn:test', 'read') is False

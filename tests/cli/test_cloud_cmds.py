@@ -5,6 +5,7 @@ from unittest import mock
 
 import httpx
 import pytest
+from ambyte.config import reset_config
 from ambyte_cli.config import load_config, save_config
 from ambyte_cli.main import app
 from typer.testing import CliRunner
@@ -221,6 +222,32 @@ def test_pull_prune_locally(initialized_workspace, mock_credentials_file):
 		assert 'DELETED' in result.stdout
 		assert 'orphan' in result.stdout
 		assert not local_extra.exists()
+
+
+@pytest.mark.parametrize('answer', [httpx.ConnectError('down'), httpx.Response(403, json={'detail': 'Key Expired'})])
+def test_pull_prune_keeps_local_files_if_the_server_did_not_answer(
+	initialized_workspace, mock_credentials_file, monkeypatch, answer
+):
+	"""An outage or a rejected key must not look like "there are no policies in the cloud"."""
+	mock_credentials_file()
+	link_project(initialized_workspace)
+	monkeypatch.setattr('ambyte.client.AmbyteClient._instance', None)
+	reset_config()
+	before = {p.name for p in (initialized_workspace / 'policies').iterdir()}
+	assert before
+
+	def handler(request):
+		if isinstance(answer, Exception):
+			raise answer
+		return answer
+
+	with mock.patch('httpx.HTTPTransport.handle_request', side_effect=handler):
+		result = runner.invoke(app, ['pull', '--prune'], input='y\n')
+
+	reset_config()
+	assert result.exit_code == 1
+	assert 'Pull failed' in result.stdout
+	assert {p.name for p in (initialized_workspace / 'policies').iterdir()} == before
 
 
 # ==============================================================================

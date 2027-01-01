@@ -405,6 +405,9 @@ def pull(
 		if api_key:
 			sdk_cfg.api_key = SecretStr(api_key)
 
+		# During an outage, stop. Otherwise, we'd get an empty list and --prune would delete all local policies.
+		sdk_cfg.fail_open = False
+
 		client = AmbyteClient.get_instance()
 		sync_svc = SyncService(config, client)
 

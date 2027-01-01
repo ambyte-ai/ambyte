@@ -3,14 +3,33 @@ from datetime import datetime, timezone
 from typing import Any, Optional
 
 import httpx
-from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_exponential
+from tenacity import retry, retry_if_exception, stop_after_attempt, wait_exponential
 
 from ambyte.config import AmbyteMode, get_config
 from ambyte.context import get_current_actor, get_current_run_id, get_extra_context
-from ambyte.exceptions import AmbyteConnectionError
+from ambyte.exceptions import AmbyteConnectionError, AmbyteRequestRejected
 
 # Setup SDK Logger
 logger = logging.getLogger('ambyte')
+
+MISSING_KEY = 'No Ambyte API key found. Set AMBYTE_API_KEY or run `ambyte login`.'
+
+
+def _is_outage(e: BaseException) -> bool:
+	"""
+	True if the Control Plane is unreachable or failing, as opposed to refusing our request.
+	"""
+	if isinstance(e, httpx.HTTPStatusError):
+		# 408 and 429 are temporary too: a timeout or rate limit, usually from a proxy
+		return e.response.status_code >= 500 or e.response.status_code in (408, 429)
+
+	# These two are raised before anything is sent, e.g. if the key contains a line break
+	never_sent = (httpx.LocalProtocolError, httpx.UnsupportedProtocol)
+	return isinstance(e, httpx.TransportError) and not isinstance(e, never_sent)
+
+
+def _is_retryable(e: BaseException) -> bool:
+	return isinstance(e, httpx.HTTPStatusError) and _is_outage(e)
 
 
 class AmbyteClient:
@@ -25,14 +44,15 @@ class AmbyteClient:
 		self.settings = get_config()
 
 		if self.settings.is_remote and not self.settings.api_key_value:
-			logger.warning('No Ambyte API key found. Set AMBYTE_API_KEY or run `ambyte login`.')
+			logger.warning(MISSING_KEY)
 
 		# Headers for all requests
 		self._headers = {
-			'Authorization': f'Bearer {self.settings.api_key_value}',
 			'X-Ambyte-Service': self.settings.service_name,
 			'User-Agent': 'ambyte-python-sdk/0.2.0',
 		}
+		if self.settings.api_key_value:
+			self._headers['Authorization'] = f'Bearer {self.settings.api_key_value}'
 
 		# Sync Client (for standard blocking code)
 		self._client = httpx.Client(
@@ -77,10 +97,18 @@ class AmbyteClient:
 			return True
 		return False
 
-	def _handle_connection_error(self, e: Exception) -> bool:
+	def _require_api_key(self):
+		if 'Authorization' not in self._headers:
+			raise AmbyteRequestRejected(MISSING_KEY)
+
+	def _handle_request_error(self, e: httpx.HTTPError) -> bool:
 		"""
 		Decides whether to raise an exception or fail-open (return True).
+		Only outages can fail open. A refused request always raises.
 		"""
+		if not _is_outage(e):
+			raise AmbyteRequestRejected(self._describe_rejection(e)) from e
+
 		msg = f'Failed to connect to Ambyte Control Plane: {str(e)}'
 
 		if self.settings.fail_open:
@@ -88,6 +116,21 @@ class AmbyteClient:
 			return True
 		logger.error(f'{msg} - FAILING CLOSED (Access Denied).')  # pylint: disable=logging-fstring-interpolation
 		raise AmbyteConnectionError(msg) from e
+
+	def _describe_rejection(self, e: httpx.HTTPError) -> str:
+		if not isinstance(e, httpx.HTTPStatusError):
+			# Not the error's own text, which could quote the key
+			return f'Could not send the request to Ambyte ({type(e).__name__}). Check the API key for line breaks.'
+
+		try:
+			detail = e.response.json()['detail']
+		except (ValueError, KeyError, TypeError):
+			detail = e.response.reason_phrase
+
+		msg = f'Ambyte rejected the request ({e.response.status_code}): {detail}.'
+		if e.response.status_code in (401, 403):
+			return f'{msg} Check AMBYTE_API_KEY or run `ambyte login`.'
+		return f'{msg} Check AMBYTE_CONTROL_PLANE_URL ({self.settings.control_plane_url}) and the request.'
 
 	def _build_check_payload(
 		self,
@@ -131,7 +174,7 @@ class AmbyteClient:
 		}
 
 	@retry(
-		retry=retry_if_exception_type(httpx.HTTPStatusError),
+		retry=retry_if_exception(_is_retryable),
 		stop=stop_after_attempt(3),
 		wait=wait_exponential(multiplier=1, min=2, max=10),
 		reraise=True,
@@ -145,7 +188,7 @@ class AmbyteClient:
 		return response
 
 	@retry(
-		retry=retry_if_exception_type(httpx.HTTPStatusError),
+		retry=retry_if_exception(_is_retryable),
 		stop=stop_after_attempt(3),
 		wait=wait_exponential(multiplier=1, min=2, max=10),
 		reraise=True,
@@ -162,6 +205,7 @@ class AmbyteClient:
 		"""
 		Fetch all active obligations for the current project.
 		"""
+		self._require_api_key()
 		params = {}
 		if enforcement_level:
 			params['enforcement_level'] = enforcement_level
@@ -173,8 +217,7 @@ class AmbyteClient:
 			response.raise_for_status()
 			return response.json()
 		except httpx.HTTPError as e:
-			# Reusing the existing error handler logic
-			self._handle_connection_error(e)
+			self._handle_request_error(e)
 			return []
 
 	async def list_obligations_async(
@@ -183,6 +226,7 @@ class AmbyteClient:
 		"""
 		Asynchronously fetch all active obligations for the current project.
 		"""
+		self._require_api_key()
 		params = {}
 		if enforcement_level:
 			params['enforcement_level'] = enforcement_level
@@ -194,7 +238,7 @@ class AmbyteClient:
 			response.raise_for_status()
 			return response.json()
 		except httpx.HTTPError as e:
-			self._handle_connection_error(e)
+			self._handle_request_error(e)
 			return []
 
 	def list_inventory_page(self, page: int = 1, size: int = 100) -> dict[str, Any]:
@@ -202,14 +246,14 @@ class AmbyteClient:
 		Fetch a single page of inventory resources.
 		Returns the raw PaginatedResponse dict (items, total, page, pages).
 		"""
+		self._require_api_key()
 		params = {'page': page, 'size': size}
 		try:
 			response = self._client.get('/v1/resources/', params=params)
 			response.raise_for_status()
 			return response.json()
 		except httpx.HTTPError as e:
-			# Re-use existing error handling
-			self._handle_connection_error(e)
+			self._handle_request_error(e)
 			return {'items': [], 'total': 0, 'page': page, 'size': size, 'pages': 0}
 
 	def iter_inventory(self, batch_size: int = 100):
@@ -239,13 +283,14 @@ class AmbyteClient:
 			current_page += 1
 
 	async def list_inventory_page_async(self, page: int = 1, size: int = 100) -> dict[str, Any]:
+		self._require_api_key()
 		params = {'page': page, 'size': size}
 		try:
 			response = await self._async_client.get('/v1/resources/', params=params)
 			response.raise_for_status()
 			return response.json()
 		except httpx.HTTPError as e:
-			self._handle_connection_error(e)
+			self._handle_request_error(e)
 			return {'items': [], 'total': 0, 'page': page, 'size': size, 'pages': 0}
 
 	# ==========================================================================
@@ -265,6 +310,7 @@ class AmbyteClient:
 		"""
 		if self._should_bypass():
 			return True
+		self._require_api_key()
 
 		payload = self._build_check_payload(resource_urn, action, actor_id, context)
 
@@ -277,8 +323,8 @@ class AmbyteClient:
 			return data.get('allowed') is True
 
 		except httpx.HTTPError as e:
-			# Catch connection errors or exhausted retries
-			return self._handle_connection_error(e)
+			# Outages (after any retries) and refused requests
+			return self._handle_request_error(e)
 
 	# ==========================================================================
 	# PERMISSION CHECKS (ASYNC)
@@ -292,6 +338,7 @@ class AmbyteClient:
 		"""
 		if self._should_bypass():
 			return True
+		self._require_api_key()
 
 		payload = {
 			'resource_urn': resource_urn,
@@ -306,7 +353,7 @@ class AmbyteClient:
 			return data.get('allowed') is True
 
 		except httpx.HTTPError as e:
-			return self._handle_connection_error(e)
+			return self._handle_request_error(e)
 
 	# ==========================================================================
 	# AUDIT LOGGING

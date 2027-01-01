@@ -74,8 +74,9 @@ class AmbyteSettings(BaseSettings):
 	fail_open: bool = Field(
 		default=True,
 		description=(
-			'Safety mechanism. If True, network errors during permission checks '
-			'will log a warning but Allow execution. If False, they raise an exception.'
+			'What to do when the Control Plane is down or unreachable. If True, log a warning '
+			'and Allow execution. If False, raise an exception. A missing or rejected API key '
+			'always raises an exception.'
 		),
 	)
 	service_name: str = Field(
@@ -105,7 +106,8 @@ class AmbyteSettings(BaseSettings):
 	)
 	policy_poll_interval: float = Field(
 		default=10.0,
-		description='How often (in seconds) the SDK polls for policy version changes.',
+		ge=0,
+		description='How often (in seconds) the SDK polls for policy version changes. 0 turns polling off.',
 	)
 
 	# ==========================================================================

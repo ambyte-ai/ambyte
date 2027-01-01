@@ -33,7 +33,7 @@ class DecisionEngine:
 		# Initialize Cache
 		# Keys are hashes of (urn, action, actor_id, frozen_context)
 		# Values are booleans (True=Allow, False=Deny)
-		self._cache = TTLCache(maxsize=10000, ttl=self.config.decision_cache_ttl_seconds)
+		self._cache = self._new_cache()
 
 		# Local Policy State (for LOCAL mode)
 		self._local_policies: dict[str, ResolvedPolicy] = {}
@@ -46,7 +46,6 @@ class DecisionEngine:
 			self._load_local_policy()
 		elif self.config.mode == AmbyteMode.REMOTE:
 			self._watcher = PolicyWatcher(self)
-			self._watcher.start()
 
 	@classmethod
 	def get_instance(cls) -> 'DecisionEngine':
@@ -70,9 +69,10 @@ class DecisionEngine:
 		actor_id, final_context = self._resolve_full_context(context)
 
 		# 2. Check Cache
+		cache = self._current_cache()
 		cache_key = self._make_cache_key(resource_urn, action, actor_id, final_context)
-		if cache_key in self._cache:
-			return self._cache[cache_key]
+		if (cached := cache.get(cache_key)) is not None:
+			return cached
 
 		# 3. Execute Strategy
 		is_allowed = False
@@ -82,12 +82,17 @@ class DecisionEngine:
 			is_allowed = self._execute_local(resource_urn, action, final_context)
 
 		# 4. Update Cache & Return
-		self._cache[cache_key] = is_allowed
+		cache[cache_key] = is_allowed
 		return is_allowed
 
 	def invalidate_cache(self):
-		"""Clear the decision cache. Called by PolicyWatcher on version change."""
-		self._cache.clear()
+		"""
+		Drop all cached decisions. Called by PolicyWatcher, from its own thread, on version change.
+
+		The cache is replaced rather than emptied, so that a check already waiting for the server
+		stores its (possibly outdated) answer in the old one.
+		"""
+		self._cache = self._new_cache()
 		logger.info('Decision cache invalidated')
 
 	async def check_access_async(self, resource_urn: str, action: str, context: dict[str, Any] | None = None) -> bool:
@@ -99,9 +104,10 @@ class DecisionEngine:
 
 		actor_id, final_context = self._resolve_full_context(context)
 
+		cache = self._current_cache()
 		cache_key = self._make_cache_key(resource_urn, action, actor_id, final_context)
-		if cache_key in self._cache:
-			return self._cache[cache_key]
+		if (cached := cache.get(cache_key)) is not None:
+			return cached
 
 		is_allowed = False
 		if self.config.mode == AmbyteMode.REMOTE:
@@ -111,7 +117,7 @@ class DecisionEngine:
 			# Local is always sync (memory lookup), just wrap it
 			is_allowed = self._execute_local(resource_urn, action, final_context)
 
-		self._cache[cache_key] = is_allowed
+		cache[cache_key] = is_allowed
 		return is_allowed
 
 	# ==========================================================================
@@ -141,6 +147,15 @@ class DecisionEngine:
 			final_context['run_id'] = run_id
 
 		return actor_id, final_context
+
+	def _new_cache(self) -> TTLCache:
+		return TTLCache(maxsize=10000, ttl=self.config.decision_cache_ttl_seconds)
+
+	def _current_cache(self) -> TTLCache:
+		"""The cache to use for one check. Also makes sure that policy changes are being watched."""
+		if self._watcher:
+			self._watcher.start()
+		return self._cache
 
 	def _make_cache_key(self, urn: str, action: str, actor_id: str, context: dict) -> tuple:
 		"""
