@@ -1,6 +1,6 @@
 [project]
 name = "ambyte-platform"
-version = "0.2.0"
+version = "0.3.0"
 description = "Turn legal and contractual obligations into machine-enforceable policies that govern data and AI pipelines"
 authors = [
     { name = "Enzo Biondo", email = "enzobiondo11@outlook.com" },

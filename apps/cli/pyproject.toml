@@ -1,10 +1,10 @@
 [project]
 name = "ambyte-cli"
-version = "0.2.0"
+version = "0.3.0"
 requires-python = ">=3.11"
 dependencies = [
-    "ambyte-sdk>=0.2.0",
-    "ambyte-compiler>=0.2.0",
+    "ambyte-sdk>=0.3.0",
+    "ambyte-compiler>=0.3.0",
     "typer>=0.20.0",
     "rich>=14.2.0",
     "python-dotenv>=1.2.1",

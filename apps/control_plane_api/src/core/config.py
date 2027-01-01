@@ -39,7 +39,7 @@ class Settings(BaseSettings):
 	# Core App Settings
 	# ==========================================================================
 	PROJECT_NAME: str = 'Ambyte Control Plane'
-	VERSION: str = '0.2.0'
+	VERSION: str = '0.3.0'
 	API_V1_STR: str = '/v1'
 	LOG_LEVEL: str = 'INFO'
 

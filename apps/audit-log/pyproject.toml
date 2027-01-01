@@ -1,10 +1,10 @@
 [project]
 name = "ambyte-audit"
-version = "0.2.0"
+version = "0.3.0"
 description = "Immutable audit logging and cryptographic proof generation"
 requires-python = ">=3.11"
 dependencies = [
-    "ambyte-schemas>=0.2.0",
+    "ambyte-schemas>=0.3.0",
     "cryptography>=46.0.3",  # For signing logs
     "pydantic>=2.12.4",
     "sqlalchemy[asyncio]>=2.0.44",

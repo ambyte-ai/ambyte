@@ -62,7 +62,7 @@ class AmbyteClient:
 		# Headers for all requests
 		self._headers = {
 			'X-Ambyte-Service': self.settings.service_name,
-			'User-Agent': 'ambyte-python-sdk/0.2.0',
+			'User-Agent': 'ambyte-python-sdk/0.3.0',
 		}
 		if self.settings.api_key_value:
 			self._headers['Authorization'] = f'Bearer {self.settings.api_key_value}'

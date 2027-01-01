@@ -31,7 +31,7 @@ class ControlPlaneClient:
 			timeout=30.0,
 			headers={
 				'Authorization': f'Bearer {token}',
-				'User-Agent': 'ambyte-ingest-worker/0.2.0',
+				'User-Agent': 'ambyte-ingest-worker/0.3.0',
 				'Content-Type': 'application/json',
 			},
 		)

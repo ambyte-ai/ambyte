@@ -1,11 +1,11 @@
 [project]
 name = "ambyte-databricks"
-version = "0.2.0"
+version = "0.3.0"
 description = "Ambyte Databricks Unity Connector"
 requires-python = ">=3.11"
 dependencies = [
-    "ambyte-schemas>=0.2.0",
-    "ambyte-compiler>=0.2.0",
+    "ambyte-schemas>=0.3.0",
+    "ambyte-compiler>=0.3.0",
     "databricks-sdk>=0.78.0",
     "typer>=0.20.0",
     "pydantic-settings>=2.12.0",
