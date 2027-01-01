@@ -411,14 +411,22 @@ def pull(
 		client = AmbyteClient.get_instance()
 		sync_svc = SyncService(config, client)
 
-		with console.status(f'[info]Fetching obligations for project [bold]{config.project_name}[/bold]...[/info]'):
-			result = sync_svc.pull(force=force, prune=prune, dry_run=dry_run)
+		with console.status(
+			f'[info]Fetching obligations for project [bold]{config.project_name}[/bold]...[/info]'
+		) as status:
 
-		if prune and not dry_run:
-			confirm = typer.confirm('Prune is active. This will delete local files not found in the cloud. Proceed?')
-			if not confirm:
-				console.print('[yellow]Pruning aborted.[/yellow]')
-				prune = False  # Disable pruning but continue with the rest of the pull
+			def confirm_prune(paths: list[Path]) -> bool:
+				status.stop()  # The spinner would draw over the question
+				console.print('\nThese local policies are not in the cloud and will be [red]deleted[/red]:')
+				for path in paths:
+					console.print(f'  {path}', markup=False, highlight=False, soft_wrap=True)
+				confirmed = typer.confirm('Delete them?')
+				if not confirmed:
+					console.print('[yellow]Keeping them.[/yellow]')
+				return confirmed
+
+			result = sync_svc.pull(force=force, prune=prune, dry_run=dry_run, confirm_prune=confirm_prune)
+
 		# 3. Render Results Table
 		if not result.actions:
 			console.print('\n[good]✔ Local policies are already up to date.[/good]')
@@ -462,6 +470,8 @@ def pull(
 			else:
 				console.print('\n[good]✔ No changes required.[/good]\n')
 
+	except (typer.Abort, typer.Exit):
+		raise
 	except Exception as e:
 		console.print(f'\n[error]Pull failed:[/error] {e}')
 		if '401' in str(e):

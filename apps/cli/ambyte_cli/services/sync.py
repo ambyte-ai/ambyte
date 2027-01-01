@@ -1,4 +1,5 @@
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -36,9 +37,18 @@ class SyncService:
 		self.api_client = api_client
 		self.loader = ObligationLoader(config)
 
-	def pull(self, force: bool = False, prune: bool = False, dry_run: bool = False) -> PullResult:
+	def pull(
+		self,
+		force: bool = False,
+		prune: bool = False,
+		dry_run: bool = False,
+		confirm_prune: Callable[[list[Path]], bool] | None = None,
+	) -> PullResult:
 		"""
 		Synchronizes remote obligations to the local policies directory.
+
+		If given, confirm_prune receives the files that --prune would delete. It is called before any
+		file is changed, and only if there is something to delete. If it returns False, they are kept.
 		"""
 		result = PullResult(project_name=self.config.project_name)
 
@@ -50,12 +60,12 @@ class SyncService:
 		# We need to know WHERE the files are so we can overwrite them in place
 		local_paths = self._get_local_file_map()
 
+		to_prune = {slug: path for slug, path in local_paths.items() if slug not in remote_map} if prune else {}
+		if to_prune and not dry_run and confirm_prune and not confirm_prune(list(to_prune.values())):
+			to_prune = {}
+
 		# 3. Reconcile
-		processed_slugs = set()
-
 		for slug, remote_ob in remote_map.items():
-			processed_slugs.add(slug)
-
 			if slug in local_paths:
 				# Check for updates
 				local_path = local_paths[slug]
@@ -94,12 +104,10 @@ class SyncService:
 				)
 
 		# 4. Handle Deletions (Pruning)
-		if prune:
-			for slug, path in local_paths.items():
-				if slug not in processed_slugs:
-					if not dry_run:
-						path.unlink()
-					result.actions.append(SyncAction(slug=slug, status='DELETED', path=path))
+		for slug, path in to_prune.items():
+			if not dry_run:
+				path.unlink()
+			result.actions.append(SyncAction(slug=slug, status='DELETED', path=path))
 
 		return result
 

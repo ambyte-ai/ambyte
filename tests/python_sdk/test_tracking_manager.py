@@ -1,7 +1,9 @@
 import queue
 from unittest import mock
 
+import httpx
 import pytest
+from ambyte.client import AmbyteClient
 from ambyte.config import reset_config
 from ambyte.tracking.manager import TrackingManager
 
@@ -85,6 +87,81 @@ def test_flush_batch_routing(clean_manager, mock_client):
 
 	assert len(event_calls) == 1
 	assert event_calls[0].kwargs['json'] == {'evt_id': 'E1'}
+
+
+@pytest.fixture
+def server(clean_manager):
+	"""Answers with the given status codes or errors, in order. Returns the requested paths."""
+
+	def _set_up(*answers):
+		answers = iter(answers)
+		paths = []
+
+		def handler(request):
+			paths.append(request.url.path)
+			answer = next(answers)
+			if isinstance(answer, Exception):
+				raise answer
+			return httpx.Response(answer)
+
+		clean_manager.client._client = httpx.Client(transport=httpx.MockTransport(handler), base_url='http://test')
+		return paths
+
+	return _set_up
+
+
+def test_rejected_audit_logs_are_reported(clean_manager, server, caplog):
+	server(403)
+	clean_manager.enqueue('audit', {'id': 1})
+	clean_manager.enqueue('audit', {'id': 2})
+	clean_manager._flush_batch()
+	assert 'Lost 2 audit logs: API key rejected (403)' in caplog.text
+	assert 'ambyte login' in caplog.text
+
+
+def test_accepted_logs_are_not_reported(clean_manager, server, caplog):
+	server(202, 200)
+	clean_manager.enqueue('audit', {'id': 1})
+	clean_manager.enqueue('lineage_run', {'id': 1})
+	clean_manager._flush_batch()
+	assert 'Lost' not in caplog.text
+
+
+def test_one_rejected_lineage_event_does_not_stop_the_others(clean_manager, server, caplog):
+	paths = server(200, 422, 201)
+	for event_type in ['lineage_run', 'lineage_event', 'lineage_event']:
+		clean_manager.enqueue(event_type, {})
+	clean_manager._flush_batch()
+	assert paths == ['/v1/lineage/run', '/v1/lineage/event', '/v1/lineage/event']
+	assert 'Lost 1 lineage events: HTTP 422' in caplog.text
+
+
+def test_lineage_outage_gives_up_and_counts_everything(clean_manager, server, caplog):
+	paths = server(200, httpx.ConnectTimeout('slow'))
+	for _ in range(4):
+		clean_manager.enqueue('lineage_run', {})
+	clean_manager._flush_batch()
+	assert len(paths) == 2
+	assert 'Lost 3 lineage events: ConnectTimeout' in caplog.text
+
+
+def test_report_does_not_show_the_key(clean_manager, server, caplog):
+	"""httpx quotes a key that contains a line break."""
+	server(httpx.LocalProtocolError("Illegal header value b'Bearer sk_live_secret'"))
+	clean_manager.enqueue('audit', {})
+	clean_manager._flush_batch()
+	assert 'Lost 1 audit logs: LocalProtocolError' in caplog.text
+	assert 'sk_live_secret' not in caplog.text
+
+
+def test_rejected_log_without_background_sync(monkeypatch, caplog):
+	monkeypatch.setenv('AMBYTE_ENABLE_BACKGROUND_SYNC', 'false')
+	reset_config()
+	client = AmbyteClient()
+	client._client = httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(401)), base_url='http://test')
+	client.log_access('urn:test', 'read', True)
+	reset_config()
+	assert 'Lost 1 audit log: API key rejected (401)' in caplog.text
 
 
 def test_queue_full_drops_event(clean_manager):

@@ -4,7 +4,8 @@ import queue
 import threading
 from typing import Any, Literal
 
-from ambyte.client import get_client
+import httpx
+from ambyte.client import describe_failed_upload, get_client
 from ambyte.config import get_config
 
 logger = logging.getLogger('ambyte.tracking')
@@ -122,19 +123,28 @@ class TrackingManager:
 	def _send_audit_batch(self, batch: list[dict]):
 		try:
 			# Send the entire batch in one request
-			self.client._client.post('/v1/audit/', json={'logs': batch})
+			self.client._client.post('/v1/audit/', json={'logs': batch}).raise_for_status()
 		except Exception as e:
-			logger.warning(f'Failed to upload audit batch: {e}')
+			logger.warning('Lost %d audit logs: %s', len(batch), describe_failed_upload(e))
 
 	def _send_lineage_batch(self, batch: list[tuple[str, dict]]):
-		try:
-			for evt_type, payload in batch:
-				if evt_type == 'lineage_run':
-					self.client._client.post('/v1/lineage/run', json=payload)
-				elif evt_type == 'lineage_event':
-					self.client._client.post('/v1/lineage/event', json=payload)
-		except Exception as e:
-			logger.warning(f'Failed to upload lineage batch: {e}')
+		lost = 0
+		reason = ''
+		for i, (evt_type, payload) in enumerate(batch):
+			url = '/v1/lineage/run' if evt_type == 'lineage_run' else '/v1/lineage/event'
+			try:
+				self.client._client.post(url, json=payload).raise_for_status()
+			except httpx.HTTPStatusError as e:
+				lost += 1
+				reason = describe_failed_upload(e)
+			except Exception as e:
+				# Can't connect: don't wait for a timeout on each of the others
+				lost += len(batch) - i
+				reason = describe_failed_upload(e)
+				break
+
+		if lost:
+			logger.warning('Lost %d lineage events: %s', lost, reason)
 
 
 # Global Accessor

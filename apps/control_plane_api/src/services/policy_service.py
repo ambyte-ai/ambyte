@@ -30,6 +30,14 @@ class PolicyService:
 		encoded_str = json.dumps(definition, sort_keys=True).encode('utf-8')
 		return hashlib.sha256(encoded_str).hexdigest()
 
+	@staticmethod
+	async def mark_changed(project_id: UUID):
+		"""
+		Sets a new policy version, which tells SDKs to drop cached decisions and OPA bundles to be rebuilt.
+		Call this after invalidating the server's own cached decisions.
+		"""
+		await cache.client.set(f'project_policy_version:{project_id}', str(uuid4()))
+
 	@classmethod
 	async def upsert_batch(
 		cls,
@@ -154,8 +162,7 @@ class PolicyService:
 			# Invalidate Caches for this project
 			await cache.delete_pattern(f'decision:{project_id}:*')
 
-			# Update the policy version key for this project
-			await cache.client.set(f'project_policy_version:{project_id}', str(uuid4()))
+			await cls.mark_changed(project_id)
 
 			logger.info(f'Sync complete for project {project_id}. Delta: {len(summary_report)} items.')
 		else:

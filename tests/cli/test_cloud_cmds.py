@@ -224,6 +224,67 @@ def test_pull_prune_locally(initialized_workspace, mock_credentials_file):
 		assert not local_extra.exists()
 
 
+REMOTE_POLICY = {
+	'id': 'remote-p1',
+	'title': 'Cloud Policy',
+	'description': '...',
+	'provenance': {'source_id': 'R', 'document_type': 'REG'},
+	'enforcement_level': '1',
+	'retention': {'duration': 'PT100S', 'trigger': '1'},
+}
+
+
+def test_pull_prune_declined(initialized_workspace, mock_credentials_file):
+	"""Answering "no" keeps the files, but still downloads the others."""
+	mock_credentials_file()
+	link_project(initialized_workspace)
+	policies = initialized_workspace / 'policies'
+	before = {p.name: p.read_bytes() for p in policies.iterdir()}
+	assert before
+
+	with mock.patch('ambyte.client.AmbyteClient.list_obligations', return_value=[REMOTE_POLICY]):
+		result = runner.invoke(app, ['pull', '--prune'], input='n\n')
+
+	assert result.exit_code == 0
+	assert all(name in result.stdout for name in before)  # Says which files it is about
+	assert 'DELETED' not in result.stdout
+	assert {p.name: p.read_bytes() for p in policies.iterdir() if p.name in before} == before
+	assert (policies / 'remote-p1.yaml').exists()
+
+
+def test_pull_prune_without_an_answer_changes_nothing(initialized_workspace, mock_credentials_file):
+	"""E.g. Ctrl+C, or no terminal."""
+	mock_credentials_file()
+	link_project(initialized_workspace)
+	policies = initialized_workspace / 'policies'
+	before = {p.name: p.read_bytes() for p in policies.iterdir()}
+
+	with mock.patch('ambyte.client.AmbyteClient.list_obligations', return_value=[REMOTE_POLICY]):
+		result = runner.invoke(app, ['pull', '--prune'], input='')
+
+	assert result.exit_code == 1
+	assert {p.name: p.read_bytes() for p in policies.iterdir()} == before
+
+
+@pytest.mark.parametrize('args', [['--prune'], ['--prune', '--dry-run']])
+def test_pull_prune_only_asks_if_it_would_delete_something(initialized_workspace, mock_credentials_file, args):
+	mock_credentials_file()
+	link_project(initialized_workspace)
+	policies = list((initialized_workspace / 'policies').iterdir())
+	if '--dry-run' not in args:
+		for path in policies:
+			path.unlink()
+
+	with mock.patch('ambyte.client.AmbyteClient.list_obligations', return_value=[REMOTE_POLICY]):
+		result = runner.invoke(app, ['pull', *args], input='')
+
+	assert result.exit_code == 0
+	assert 'Delete them?' not in result.stdout
+	if '--dry-run' in args:
+		assert 'DELETED' in result.stdout
+		assert all(path.exists() for path in policies)
+
+
 @pytest.mark.parametrize('answer', [httpx.ConnectError('down'), httpx.Response(403, json={'detail': 'Key Expired'})])
 def test_pull_prune_keeps_local_files_if_the_server_did_not_answer(
 	initialized_workspace, mock_credentials_file, monkeypatch, answer

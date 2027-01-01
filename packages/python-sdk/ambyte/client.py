@@ -28,6 +28,19 @@ def _is_outage(e: BaseException) -> bool:
 	return isinstance(e, httpx.TransportError) and not isinstance(e, never_sent)
 
 
+def describe_failed_upload(e: Exception) -> str:
+	"""
+	A short reason for the log. Never the error's own text, which could quote the key.
+	"""
+	if not isinstance(e, httpx.HTTPStatusError):
+		return type(e).__name__
+
+	status = e.response.status_code
+	if status in (401, 403):
+		return f'API key rejected ({status}), check AMBYTE_API_KEY or run `ambyte login`'
+	return f'HTTP {status}'
+
+
 def _is_retryable(e: BaseException) -> bool:
 	return isinstance(e, httpx.HTTPStatusError) and _is_outage(e)
 
@@ -386,10 +399,10 @@ class AmbyteClient:
 			# Synchronous Fallback
 			batch_payload = {'logs': [payload]}
 			try:
-				self._client.post('/v1/audit/', json=batch_payload)
+				self._client.post('/v1/audit/', json=batch_payload).raise_for_status()
 			except Exception as e:
 				# Never fail an application because logging failed
-				logger.warning(f'Failed to emit audit log: {e}')  # pylint: disable=logging-fstring-interpolation
+				logger.warning('Lost 1 audit log: %s', describe_failed_upload(e))
 
 
 # Helper for external usage
