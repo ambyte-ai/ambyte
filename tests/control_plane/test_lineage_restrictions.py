@@ -112,8 +112,8 @@ def report(db, *steps, run='run-1', project=PROJECT):
 	return created
 
 
-def check(db, urn, project=PROJECT):
-	request = CheckRequest(resource_urn=urn, actor_id='a', action='train_model')
+def check(db, urn, project=PROJECT, action='train_model'):
+	request = CheckRequest(resource_urn=urn, actor_id='a', action=action)
 	return asyncio.run(DecisionService.evaluate_access(db, project, request))
 
 
@@ -182,6 +182,24 @@ def test_lineage_still_applies_without_redis(db, redis):
 	report(db, 'raw > model')
 	redis.error = ConnectionError('down')
 	assert not check(db, 'model').allowed
+
+
+@pytest.mark.parametrize(
+	('action', 'allowed'),
+	[
+		('train_model', False),
+		('ai_training', False),
+		('fine_tune', False),
+		('FineTuneModel', False),
+		('ai_fine_tuning', False),
+		('read', True),
+		('ai_rag_query', True),
+	],
+)
+def test_no_ai_training_includes_fine_tuning(db, action, allowed):
+	add_resource(db, 'raw', ai_training_allowed=False)
+	report(db, 'raw > features', 'features > model')
+	assert check(db, 'model', action=action).allowed == allowed
 
 
 # ==============================================================================

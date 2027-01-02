@@ -25,12 +25,15 @@ class SealerService:
 	1. Scheduler Loop (Leader Only):
 	   - Scans DB for projects with pending logs.
 	   - Pushes project_ids to a Redis Stream Job Queue.
-	   - Uses Redis Sets to debounce (ensure a project isn't queued twice).
+	   - Uses expiring Redis keys to debounce (ensure a project isn't queued twice).
 
 	2. Worker Loop (All Replicas):
 	   - Consumes project_ids from Redis Stream.
 	   - Builds Merkle Trees and signs blocks.
 	   - Commits to Postgres.
+
+	The database is the source of truth: as long as a project has unsealed logs, the scheduler
+	queues it again. So, a job that fails or gets lost in Redis only delays the seal.
 	"""  # noqa: E101
 
 	def __init__(self, repository: AuditRepository, redis_client: Redis):
@@ -46,9 +49,13 @@ class SealerService:
 
 		# Redis Keys
 		self.stream_key = 'audit:jobs:seal'
-		self.pending_set_key = 'audit:jobs:seal:pending'  # Set of project_ids currently in queue
+		self.pending_key_prefix = 'audit:jobs:seal:pending:'  # + project_id, if its job is waiting or running
 		self.leader_lock_key = 'audit:sealer:leader'
 		self.consumer_group = 'audit_sealer_group'
+
+		# If a worker crashes during a job, its project can be queued again after this many seconds.
+		# Must be longer than the timeout of the project's lock, which the crashed worker may still hold.
+		self.pending_timeout = 300
 
 		# Unique consumer name for this process
 		pod_name = os.getenv('HOSTNAME', socket.gethostname())
@@ -63,15 +70,18 @@ class SealerService:
 		self._running = True
 		logger.info(f'Sealer Service started. Worker ID: {self.consumer_name}')
 
-		# Ensure Consumer Group exists
+		await self._create_consumer_group()
+
+		# Run loops concurrently
+		await asyncio.gather(self._scheduler_loop(), self._worker_loop(), return_exceptions=True)
+
+	async def _create_consumer_group(self):
+		"""Ensure Consumer Group exists"""
 		try:
 			await self.redis.xgroup_create(self.stream_key, self.consumer_group, id='0', mkstream=True)
 		except Exception as e:
 			if 'BUSYGROUP' not in str(e):
 				logger.error(f'Failed to create consumer group: {e}')
-
-		# Run loops concurrently
-		await asyncio.gather(self._scheduler_loop(), self._worker_loop(), return_exceptions=True)
 
 	def stop(self):
 		self._running = False
@@ -127,26 +137,20 @@ class SealerService:
 			return
 
 		# 2. Filter out projects already in the queue (Debounce)
-		# We use SISMEMBER via pipeline for efficiency
+		# We use a pipeline for efficiency
 		async with self.redis.pipeline(transaction=False) as pipe:
 			for pid in dirty_project_ids:
-				pipe.sismember(self.pending_set_key, pid)
-			is_pending_results = await pipe.execute()
+				pipe.set(f'{self.pending_key_prefix}{pid}', 1, nx=True, ex=self.pending_timeout)
+			is_new_results = await pipe.execute()
 
-		projects_to_queue = [
-			pid for pid, is_pending in zip(dirty_project_ids, is_pending_results, strict=True) if not is_pending
-		]
+		projects_to_queue = [pid for pid, is_new in zip(dirty_project_ids, is_new_results, strict=True) if is_new]
 
 		if not projects_to_queue:
 			return
 
 		# 3. Enqueue Jobs
-		# We add to the pending set AND the stream atomically-ish
 		async with self.redis.pipeline(transaction=True) as pipe:
 			for pid in projects_to_queue:
-				# Add to Pending Set (Debounce)
-				pipe.sadd(self.pending_set_key, pid)
-				# Add to Job Stream
 				pipe.xadd(self.stream_key, {'project_id': pid})
 
 			await pipe.execute()
@@ -177,29 +181,24 @@ class SealerService:
 				stream, messages = response[0]
 				for message_id_byte, fields in messages:
 					message_id = message_id_byte.decode('utf-8')
+					project_id_str = fields[b'project_id'].decode('utf-8')
 					try:
-						# Decode Fields
-						project_id_str = fields[b'project_id'].decode('utf-8')
-						project_id = UUID(project_id_str)
-
-						# Execute Logic
-						await self._process_project(project_id)
-
-						# Cleanup & Ack
-						async with self.redis.pipeline(transaction=True) as pipe:
-							pipe.xack(self.stream_key, self.consumer_group, message_id)
-							pipe.srem(self.pending_set_key, project_id_str)
-							await pipe.execute()
-
+						await self._process_project(UUID(project_id_str))
 					except Exception as e:
 						logger.error(f'Failed to process job {message_id}: {e}', exc_info=True)
-						# Note: We do NOT Ack or Srem here.
-						# Redis PEL (Pending Entries List) will retain this message.
-						# A separate "Claiming" process (consumer recovery) would be needed for robustness
-						# if this worker crashes permanently. For now, it will retry on restart or timeout.
+					finally:
+						# Also if it failed or we are shutting down. The scheduler then queues the project again.
+						async with self.redis.pipeline(transaction=True) as pipe:
+							pipe.xack(self.stream_key, self.consumer_group, message_id)
+							pipe.xdel(self.stream_key, message_id)
+							pipe.delete(f'{self.pending_key_prefix}{project_id_str}')
+							await pipe.execute()
 
 			except Exception as e:
 				logger.error(f'Worker loop error: {e}')
+				if 'NOGROUP' in str(e):
+					# Redis lost its data, or wasn't available when we started
+					await self._create_consumer_group()
 				await asyncio.sleep(1)
 
 	# ==========================================================================

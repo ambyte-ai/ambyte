@@ -117,8 +117,7 @@ deny contains msg if {
 deny contains msg if {
 	rule := target_policy.ai_rules
 	act := lower(input.action)
-	contains(act, "fine")
-	contains(act, "tune")
+	is_fine_tuning_action(act)
 	rule.fine_tuning_allowed == false
 	msg := "Model Fine-Tuning is prohibited by policy."
 }
@@ -173,6 +172,16 @@ deny contains msg if {
 # ==============================================================================
 # UTILITY HELPERS
 # ==============================================================================
+
+is_fine_tuning_action(act) if {
+	contains(act, "fine")
+	contains(act, "tune")
+}
+
+is_fine_tuning_action(act) if {
+	contains(act, "fine")
+	contains(act, "tuning")
+}
 
 is_rag_action(act) if contains(act, "rag")
 is_rag_action(act) if contains(act, "retrieval")

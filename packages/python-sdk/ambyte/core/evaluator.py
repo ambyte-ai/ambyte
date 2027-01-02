@@ -2,6 +2,7 @@ import logging
 from datetime import datetime, timezone
 from typing import Any
 
+from ambyte_rules.actions import is_fine_tuning, is_training
 from ambyte_rules.models import (
 	EffectiveAiRules,
 	EffectiveGeofencing,
@@ -124,11 +125,11 @@ class LocalPolicyEvaluator:
 
 		# Heuristic mapping of verbs to constraints
 
-		if 'train' in act:
+		if is_training(action):
 			if not rule.training_allowed:
 				return False, 'AI Training is prohibited by policy.'
 
-		if 'fine' in act and 'tune' in act:  # fine_tune, finetune
+		if is_fine_tuning(action):
 			if not rule.fine_tuning_allowed:
 				return False, 'Model Fine-Tuning is prohibited by policy.'
 

@@ -2,6 +2,7 @@ import logging
 from uuid import UUID
 
 from ambyte_schemas.models.audit import AuditLogEntry, Decision
+from sqlalchemy import make_url
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import DataError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
@@ -25,7 +26,9 @@ class AuditRepository:
 
 	async def connect(self):
 		"""Initialize DB connection pool."""
-		logger.info(f'Connecting to database: {settings.DATABASE_URL}')
+		# Never log the whole URL, as it contains the password
+		url = make_url(settings.DATABASE_URL)
+		logger.info(f'Connecting to database: {url.host}/{url.database}')
 		self.engine = create_async_engine(
 			settings.DATABASE_URL,
 			pool_size=10,

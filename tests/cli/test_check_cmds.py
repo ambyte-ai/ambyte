@@ -187,6 +187,20 @@ def test_check_ai_deny(workspace):
 	assert 'AI Rules' in result.stdout
 
 
+@pytest.mark.parametrize('action', ['fine_tune', 'fine-tune', 'ai_fine_tuning'])
+def test_check_fine_tuning_deny(workspace, action):
+	policy = workspace / 'policies' / 'ai_rules.yaml'
+	rules = policy.read_text(encoding='utf-8').replace('fine_tuning_allowed: true', 'fine_tuning_allowed: false')
+	policy.write_text(rules, encoding='utf-8')
+	result = runner.invoke(
+		app, ['check', '--resource', 'urn:snowflake:sensitive:data', '--action', action, '--context', '{}']
+	)
+
+	assert '❌ DENIED' in result.stdout
+	assert 'Fine-tuning is forbidden' in result.stdout
+	assert 'Fine-Tuning Blocked' in result.stdout
+
+
 def test_check_retention_expired(workspace):
 	"""
 	Scenario: Data is older than 30 days.

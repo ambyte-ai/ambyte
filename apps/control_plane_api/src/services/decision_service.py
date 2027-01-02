@@ -5,6 +5,7 @@ from uuid import UUID
 
 # Import Logic Libraries (Shared Code)
 from ambyte_compiler.matcher import ResourceMatcher
+from ambyte_rules.actions import is_fine_tuning, is_training
 from ambyte_rules.engine import ConflictResolutionEngine
 from ambyte_rules.lineage import LineageGraph
 from ambyte_rules.models import (
@@ -115,9 +116,9 @@ class ServerPolicyEvaluator:
 
 	def _check_ai(self, rule: EffectiveAiRules, action: str) -> tuple[bool, str]:
 		act = action.lower()
-		if 'train' in act and not rule.training_allowed:
+		if is_training(action) and not rule.training_allowed:
 			return False, 'AI Training prohibited.'
-		if ('fine' in act and 'tune' in act) and not rule.fine_tuning_allowed:
+		if is_fine_tuning(action) and not rule.fine_tuning_allowed:
 			return False, 'Fine-tuning prohibited.'
 		if ('rag' in act or 'retrieval' in act) and not rule.rag_allowed:
 			return False, 'RAG usage prohibited.'
@@ -182,7 +183,8 @@ class DecisionService:
 
 		# Hard Block: Poison Pills (Upstream explicitly forbade downstream usage)
 		# e.g., Data A (No AI) -> Model B. Request to Train on Model B.
-		if lineage_state.poisoned_constraints and 'train' in req.action.lower():
+		# Fine-tuning is training, too: the model still learns from the data.
+		if lineage_state.poisoned_constraints and (is_training(req.action) or is_fine_tuning(req.action)):
 			return CheckResponse(
 				allowed=False,
 				reason=f'Blocked by upstream constraint propagation. Sources: {lineage_state.poisoned_constraints}',
