@@ -1,6 +1,7 @@
 import logging
 from datetime import timedelta
 from typing import Any
+from urllib.parse import urlsplit
 
 from ingest_worker.config import settings
 from ingest_worker.schemas.ingest import IngestJobResponse, IngestStatus
@@ -28,7 +29,8 @@ class JobStore:
 		"""
 		if not self._redis:
 			redis_url = settings.REDIS_JOB_STORE_URL
-			logger.info(f'Connecting to Job Store at {redis_url}')
+			# Never log the whole URL, as it can contain a password
+			logger.info(f'Connecting to Job Store at {urlsplit(redis_url).hostname}')
 			self._redis = from_url(redis_url, encoding='utf-8', decode_responses=True)
 
 	async def close(self):

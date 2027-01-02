@@ -177,11 +177,12 @@ def test_ai_training_blocked(evaluator):
 	assert 'Training is prohibited' in reason
 
 
-def test_ai_finetuning_blocked(evaluator):
+@pytest.mark.parametrize('action', ['fine_tune_model', 'fine-tune', 'ai_fine_tuning', 'FineTuning'])
+def test_ai_finetuning_blocked(evaluator, action):
 	ai = EffectiveAiRules(fine_tuning_allowed=False, reason=make_trace())
 	policy = make_policy(ai_rules=ai)
 
-	allowed, reason = evaluator.evaluate(policy, 'fine_tune_model', {})
+	allowed, reason = evaluator.evaluate(policy, action, {})
 	assert allowed is False
 	assert 'Fine-Tuning is prohibited' in reason
 

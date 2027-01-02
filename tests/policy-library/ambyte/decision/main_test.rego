@@ -29,6 +29,8 @@ policies := {
 		"is_indefinite": false,
 		"reason_code": "RET-1",
 	}},
+	"urn:no_training": {"ai_rules": {"training_allowed": false, "fine_tuning_allowed": true, "rag_allowed": true}},
+	"urn:no_fine_tuning": {"ai_rules": {"training_allowed": true, "fine_tuning_allowed": false, "rag_allowed": true}},
 	"urn:privacy": {"privacy": {
 		"method": "PSEUDONYMIZATION",
 		"parameters": {},
@@ -106,6 +108,31 @@ test_empty_region_denied_as_missing if {
 
 test_non_string_region_denied if {
 	not allowed(request("urn:geo", {"region": 123, "country": "US"}))
+}
+
+# --- AI ---
+
+perform(urn, action) := {"resource_urn": urn, "action": action, "actor_id": "u1", "context": {}}
+
+test_training_denied if {
+	every action in ["train", "ai_training", "StartTrainingJob"] {
+		not allowed(perform("urn:no_training", action))
+		allowed(perform("urn:no_fine_tuning", action))
+	}
+}
+
+test_fine_tuning_denied if {
+	every action in ["fine_tune", "fine-tune", "FineTuneModel", "fine_tuning", "ai_fine_tuning"] {
+		not allowed(perform("urn:no_fine_tuning", action))
+		allowed(perform("urn:no_training", action))
+	}
+}
+
+test_other_actions_allowed if {
+	every action in ["read", "refine", "tuning_report"] {
+		allowed(perform("urn:no_training", action))
+		allowed(perform("urn:no_fine_tuning", action))
+	}
 }
 
 # --- Other users of context_val ---

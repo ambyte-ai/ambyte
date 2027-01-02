@@ -12,6 +12,7 @@ from ambyte_cli.services.inventory import InventoryLoader
 from ambyte_cli.services.loader import ObligationLoader
 from ambyte_cli.ui.console import console
 from ambyte_compiler.matcher import ResourceMatcher
+from ambyte_rules.actions import is_fine_tuning, is_training
 from ambyte_rules.engine import ConflictResolutionEngine
 from ambyte_rules.models import ConflictTrace, ResolvedPolicy
 from rich.console import Group
@@ -203,9 +204,9 @@ def _explain_specific_action(policy: ResolvedPolicy, action: str, context: dict[
 
 	# 1. Check AI Blockers
 	if policy.ai_rules:
-		if 'train' in act and not policy.ai_rules.training_allowed:
+		if is_training(action) and not policy.ai_rules.training_allowed:
 			trace = policy.ai_rules.reason
-		elif 'fine' in act and not policy.ai_rules.fine_tuning_allowed:
+		elif is_fine_tuning(action) and not policy.ai_rules.fine_tuning_allowed:
 			trace = policy.ai_rules.reason
 		elif 'rag' in act and not policy.ai_rules.rag_allowed:
 			trace = policy.ai_rules.reason
@@ -322,10 +323,10 @@ class PolicySimulator:
 			ai = self.policy.ai_rules
 			act = action.lower()
 
-			if 'train' in act and not ai.training_allowed:
+			if is_training(action) and not ai.training_allowed:
 				return False, f"AI Training is forbidden by obligation '{ai.reason.winning_source_id}'."
 
-			if ('fine_tune' in act or 'finetune' in act) and not ai.fine_tuning_allowed:
+			if is_fine_tuning(action) and not ai.fine_tuning_allowed:
 				return False, f"Fine-tuning is forbidden by obligation '{ai.reason.winning_source_id}'."
 
 			if 'rag' in act and not ai.rag_allowed:
@@ -469,8 +470,10 @@ def _print_trace(policy: ResolvedPolicy, action: str, context: dict, final_reaso
 
 	if policy.ai_rules:
 		ai_node = pol_node.add('AI Rules')
-		if 'train' in action.lower() and not policy.ai_rules.training_allowed:
+		if is_training(action) and not policy.ai_rules.training_allowed:
 			ai_node.add(f'[red]Training Blocked[/red] (Source: {policy.ai_rules.reason.winning_source_id})')
+		elif is_fine_tuning(action) and not policy.ai_rules.fine_tuning_allowed:
+			ai_node.add(f'[red]Fine-Tuning Blocked[/red] (Source: {policy.ai_rules.reason.winning_source_id})')
 		else:
 			ai_node.add('[green]Pass[/green]')
 
