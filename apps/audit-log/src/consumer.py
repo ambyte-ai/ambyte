@@ -23,6 +23,9 @@ class StreamConsumer:
 	def __init__(self, redis: Redis):
 		self.redis = redis
 		self.known_streams: set[str] = set()
+		# Where to continue reading. Streams that are not in here start with what this consumer received
+		# but never confirmed, because it crashed or the database was down. '>' means new messages.
+		self.positions: dict[str, str] = {}
 		self.group_name = settings.CONSUMER_GROUP_NAME
 		self.consumer_name = settings.CONSUMER_NAME
 		self._running = False
@@ -88,8 +91,7 @@ class StreamConsumer:
 
 			try:
 				# Construct the streams dict for XREADGROUP
-				# Format: {stream_key: ">"} where ">" means "give me new messages"
-				streams_dict: dict[Any, Any] = dict.fromkeys(self.known_streams, '>')
+				streams_dict: dict[Any, Any] = {s: self.positions.get(s, '0') for s in self.known_streams}
 
 				# Block for 1 second max if no data
 				response = await self.redis.xreadgroup(
@@ -104,8 +106,17 @@ class StreamConsumer:
 				for stream_byte, messages in response:
 					stream_key = stream_byte.decode('utf-8')
 
+					if streams_dict[stream_key] != '>':
+						# An empty answer means that we have seen all unconfirmed messages
+						self.positions[stream_key] = messages[-1][0].decode('utf-8') if messages else '>'
+
 					for message_id_byte, fields in messages:
 						message_id = message_id_byte.decode('utf-8')
+
+						if not fields:
+							logger.error(f'Message {message_id} in {stream_key} was trimmed before it could be stored')
+							await self.redis.xack(stream_key, self.group_name, message_id)
+							continue
 
 						# Fields are bytes in Redis, decode them
 						# The API puts data in the 'data' field as a JSON string
@@ -120,6 +131,10 @@ class StreamConsumer:
 
 			except Exception as e:
 				logger.error(f'Consumption error: {e}')
+				if 'NOGROUP' in str(e):
+					# Redis lost its data. Set up the streams again.
+					self.known_streams.clear()
+					self.positions.clear()
 				await asyncio.sleep(1)  # Backoff
 
 	async def ack(self, stream: str, message_ids: list[str]):

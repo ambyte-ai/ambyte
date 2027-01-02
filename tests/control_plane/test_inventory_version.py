@@ -51,9 +51,14 @@ TAGS = {'env': 'prod'}
 		([('urn:a', {'tags': TAGS})], {'tags': {'env': 'dev'}}, True),
 		([('urn:a', {'tags': TAGS})], {}, True),
 		([('urn:a', None)], {'tags': {}}, False),
+		([('urn:a', {})], {'ai_training_allowed': False}, True),
+		([('urn:a', {'ai_training_allowed': False})], {'ai_training_allowed': False}, False),
+		([('urn:a', {'ai_training_allowed': False})], {}, True),
+		([('urn:a', {'risk_level': 'LOW'})], {'risk_level': 'HIGH'}, True),
+		([('urn:a', {'sensitivity': 1})], {'sensitivity': 3}, True),
 	],
 )
-def test_new_policy_version_only_if_tags_change(monkeypatch, before, synced, changed):
+def test_new_policy_version_only_if_decisions_change(monkeypatch, before, synced, changed):
 	redis = FakeRedis()
 	monkeypatch.setattr(cache, '_redis', redis)
 	resource = ResourceCreate(urn='urn:a', platform='test', attributes=synced)

@@ -171,7 +171,7 @@ class DecisionService:
 		resolved_policy, cache_hit_policy = await cls._resolve_effective_policy(db, project_id, req.resource_urn)
 
 		# 2. Resolve Lineage State (The upstream truth)
-		lineage_state, cache_hit_lineage = await cls._resolve_lineage_state(db, req.resource_urn)
+		lineage_state, cache_hit_lineage = await cls._resolve_lineage_state(db, project_id, req.resource_urn)
 
 		# 3. Inject Lineage findings into Context
 		# This allows Policy Rules to act on upstream properties (e.g. "If upstream is HIGH risk, Deny")
@@ -202,20 +202,27 @@ class DecisionService:
 		)
 
 	@classmethod
-	async def _resolve_lineage_state(cls, db: AsyncSession, urn: str) -> tuple[LineageState, bool]:
+	async def _resolve_lineage_state(cls, db: AsyncSession, project_id: UUID, urn: str) -> tuple[LineageState, bool]:
 		"""
 		Calculates inherited properties using the Graph Engine.
 		Uses Redis to cache the result of the recursive DB traversal.
 		"""
-		cache_key = f'lineage:state:{urn}'
-
 		# A. Cache Hit
-		cached = await cache.get_model(cache_key, LineageState)
-		if cached:
-			return cached, True
+		# The key contains the policy version, which also changes if lineage or the restrictions of any
+		# resource change. We must read it before the database. Otherwise, an answer based on old data
+		# could be stored under the new version.
+		cache_key = None
+		try:
+			version = await cache.client.get(f'project_policy_version:{project_id}')
+			cache_key = f'lineage:state:{project_id}:{version or "initial"}:{urn}'
+			cached = await cache.get_model(cache_key, LineageState)
+			if cached:
+				return cached, True
+		except Exception as e:
+			logger.warning(f'Lineage cache unavailable: {e}')
 
 		# B. Cache Miss (Compute via Postgres Recursive CTE)
-		provider = PostgresMetadataProvider(db)
+		provider = PostgresMetadataProvider(db, project_id)
 		graph = LineageGraph(provider)
 
 		# These calls now trigger SQL queries via the provider
@@ -226,7 +233,8 @@ class DecisionService:
 		state = LineageState(inherited_risk=risk.value, inherited_sensitivity=sens.value, poisoned_constraints=poison)
 
 		# Store with 5 min TTL
-		await cache.set_model(cache_key, state, ttl_seconds=300)
+		if cache_key:
+			await cache.set_model(cache_key, state, ttl_seconds=300)
 
 		return state, False
 

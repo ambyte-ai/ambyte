@@ -66,7 +66,7 @@ class LineageTracer:
 		is_success = exc_type is None
 
 		# 4. Emit "Run Finished" Signal
-		run_payload = {'external_run_id': self.run_id, 'end_at': end_time.isoformat(), 'success': is_success}
+		run_payload = {'external_run_id': self.run_id, 'ended_at': end_time.isoformat(), 'success': is_success}
 		self.tracker.enqueue('lineage_run', run_payload)
 
 		# 5. Emit the actual Lineage Edge (Inputs -> Outputs)

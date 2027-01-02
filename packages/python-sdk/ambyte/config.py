@@ -111,6 +111,22 @@ class AmbyteSettings(BaseSettings):
 	)
 
 	# ==========================================================================
+	# Unsent Audit Logs & Lineage
+	# ==========================================================================
+	unsent_events_path: str | None = Field(
+		default=None,
+		description=(
+			'Folder that keeps audit logs and lineage events until the Control Plane has accepted them. '
+			'Default: ~/.ambyte/unsent. In containers, put this on a volume.'
+		),
+	)
+	unsent_events_max_mb: int = Field(
+		default=100,
+		ge=0,
+		description='Maximum size of that folder. Newer events are lost if it is full. 0 never saves to disk.',
+	)
+
+	# ==========================================================================
 	# Local Mode Specifics
 	# ==========================================================================
 	local_policy_path: str | None = Field(

@@ -33,7 +33,8 @@ class PolicyService:
 	@staticmethod
 	async def mark_changed(project_id: UUID):
 		"""
-		Sets a new policy version, which tells SDKs to drop cached decisions and OPA bundles to be rebuilt.
+		Sets a new policy version. This tells SDKs to drop their cached decisions, and makes us
+		rebuild OPA bundles and cached lineage.
 		Call this after invalidating the server's own cached decisions.
 		"""
 		await cache.client.set(f'project_policy_version:{project_id}', str(uuid4()))

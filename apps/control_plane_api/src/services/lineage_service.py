@@ -4,10 +4,10 @@ from uuid import UUID
 
 from ambyte_rules.lineage import LineageGraph
 from ambyte_schemas.models.lineage import RunType
+from fastapi import HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
-from src.core.cache import cache
 from src.db.models.inventory import Resource
 from src.db.models.lineage import LineageEdge, LineageRun
 from src.schemas.lineage import (
@@ -19,6 +19,7 @@ from src.schemas.lineage import (
 	LineageRunCreate,
 )
 from src.services.lineage_graph_adapter import PostgresMetadataProvider
+from src.services.policy_service import PolicyService
 
 logger = logging.getLogger(__name__)
 
@@ -92,26 +93,36 @@ class LineageService:
 
 		if not run:
 			logger.warning(f'Received lineage event for unknown run_id: {payload.external_run_id}')
-			return 0
+			raise HTTPException(
+				status_code=status.HTTP_409_CONFLICT,
+				detail=f"Unknown run '{payload.external_run_id}'. Report the run first.",
+			)
 
 		# 2. Generate Edges (Cartesian Product)
 		# Represents that data flowed from every Input to every Output during this run.
 		# If inputs or outputs are empty, no direct edges are created, but the Run exists as a record.
-		edges = []
-		affected_targets = set()
+		pairs = {(source_urn, target_urn) for source_urn in payload.inputs for target_urn in payload.outputs}
+		if not pairs:
+			return 0
 
-		for source_urn in payload.inputs:
-			for target_urn in payload.outputs:
-				edges.append(
-					LineageEdge(
-						project_id=project_id,
-						run_id=run.id,
-						source_urn=source_urn,
-						target_urn=target_urn,
-					)
-				)
-				affected_targets.add(target_urn)
+		known = await db.execute(
+			select(LineageEdge.source_urn, LineageEdge.target_urn, LineageEdge.run_id)
+			.where(
+				LineageEdge.project_id == project_id,
+				LineageEdge.source_urn.in_(payload.inputs),
+				LineageEdge.target_urn.in_(payload.outputs),
+			)
+			.distinct()
+		)
+		known_runs = {(source, target, str(run_id)) for source, target, run_id in known.all()}
+		known_pairs = {(source, target) for source, target, _ in known_runs}
 
+		edges = [
+			LineageEdge(project_id=project_id, run_id=run.id, source_urn=source_urn, target_urn=target_urn)
+			for source_urn, target_urn in sorted(pairs)
+			# Clients send an event again if they didn't get our answer
+			if (source_urn, target_urn, str(run.id)) not in known_runs
+		]
 		if not edges:
 			return 0
 
@@ -120,13 +131,10 @@ class LineageService:
 		await db.commit()
 
 		# 4. Cache Invalidation
-		if cache.client:
-			for urn in affected_targets:
-				# Pattern matches the key used in DecisionService
-				key = f'lineage:state:{urn}'
-				await cache.client.delete(key)
-
-			logger.debug(f'Invalidated lineage cache for {len(affected_targets)} targets.')
+		# Restrictions of the sources now also apply to the targets, and to everything derived from those.
+		# Most runs repeat what an earlier run did, which changes nothing.
+		if pairs - known_pairs:
+			await PolicyService.mark_changed(project_id)
 
 		count = len(edges)
 		logger.debug(f'Created {count} lineage edges for run {payload.external_run_id}')
@@ -239,7 +247,7 @@ class LineageService:
 		Powered by the ambyte_rules LineageGraph and Recursive CTEs.
 		"""
 		# 1. Initialize the Rules Engine graph adapter
-		provider = PostgresMetadataProvider(db)
+		provider = PostgresMetadataProvider(db, project_id)
 		graph = LineageGraph(provider)
 
 		# 2. Execute SQL CTE to find the raw upstream path (Ancestors)

@@ -11,7 +11,7 @@ from sqlalchemy.orm import selectinload
 from src.core.hashing import compute_entry_hash
 from src.core.merkle import MerkleTree
 from src.db.models.audit import AuditLog
-from src.schemas.audit import AuditLogCreate
+from src.schemas.audit import AuditLogCreate, AuditLogIngest
 from src.services.audit_buffer import audit_buffer
 
 logger = logging.getLogger(__name__)
@@ -29,7 +29,7 @@ class AuditService:
 	# Redis Stream Buffer (Fast Path)
 	# ==========================================================================
 	@staticmethod
-	def _map_to_canonical(entry: AuditLogCreate) -> AuditLogEntry:
+	def _map_to_canonical(project_id: UUID, entry: AuditLogIngest) -> AuditLogEntry:
 		"""
 		Transforms the simple Ingest DTO into the strict Canonical Domain Model.
 		This ensures the Worker receives data that passes strict validation.
@@ -52,9 +52,13 @@ class AuditService:
 				cache_hit=entry.reason_trace.cache_hit,
 			)
 
-		# 3. Construct Canonical Entry
+		# 3. Resolve the ID. The worker ignores IDs that are already stored, which makes resending safe.
+		# It depends on the project, so that nobody can block another project's log by using its ID first.
+		log_id = uuid.uuid5(project_id, str(entry.id)) if entry.id else uuid.uuid4()
+
+		# 4. Construct Canonical Entry
 		return AuditLogEntry(
-			id=str(uuid.uuid4()),  # Generate ID here so it's consistent
+			id=str(log_id),
 			timestamp=entry.timestamp,
 			actor=Actor(
 				id=entry.actor_id,
@@ -82,7 +86,7 @@ class AuditService:
 		return await audit_buffer.push(project_id, entry)
 
 	@staticmethod
-	async def log_batch_to_buffer(project_id: UUID, entries: list[AuditLogCreate]) -> int:
+	async def log_batch_to_buffer(project_id: UUID, entries: list[AuditLogIngest]) -> int:
 		"""
 		Bulk write audit entries to Redis Stream (fast path).
 		Uses pipelining for maximum throughput.
@@ -90,7 +94,7 @@ class AuditService:
 		Returns:
 			Number of entries successfully buffered.
 		"""  # noqa: E101
-		canonical_entries = [AuditService._map_to_canonical(e) for e in entries]
+		canonical_entries = [AuditService._map_to_canonical(project_id, e) for e in entries]
 
 		return await audit_buffer.push_batch(project_id, canonical_entries)
 

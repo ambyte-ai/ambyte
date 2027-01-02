@@ -1,6 +1,9 @@
 import logging
+import os
+import sys
 from datetime import datetime, timezone
 from typing import Any, Optional
+from uuid import uuid4
 
 import httpx
 from tenacity import retry, retry_if_exception, stop_after_attempt, wait_exponential
@@ -32,6 +35,8 @@ def describe_failed_upload(e: Exception) -> str:
 	"""
 	A short reason for the log. Never the error's own text, which could quote the key.
 	"""
+	if isinstance(e, AmbyteRequestRejected):
+		return str(e)  # Our own text
 	if not isinstance(e, httpx.HTTPStatusError):
 		return type(e).__name__
 
@@ -381,6 +386,8 @@ class AmbyteClient:
 			return
 
 		payload = {
+			# Lets the server recognize a log that is sent twice, e.g. if its first answer got lost
+			'id': str(uuid4()),
 			'timestamp': datetime.now(timezone.utc).isoformat(),
 			'resource_urn': resource_urn,
 			'action': action,
@@ -388,21 +395,22 @@ class AmbyteClient:
 			'actor_id': actor_id or 'anonymous',
 		}
 
-		if self.settings.enable_background_sync:
-			try:
-				from ambyte.tracking.manager import get_tracker
+		try:
+			from ambyte.tracking.manager import get_tracker
 
-				get_tracker().enqueue('audit', payload)
-			except Exception as e:
-				logger.warning(f'Failed to enqueue audit log: {e}')  # pylint: disable=logging-fstring-interpolation
-		else:
-			# Synchronous Fallback
-			batch_payload = {'logs': [payload]}
-			try:
-				self._client.post('/v1/audit/', json=batch_payload).raise_for_status()
-			except Exception as e:
-				# Never fail an application because logging failed
-				logger.warning('Lost 1 audit log: %s', describe_failed_upload(e))
+			get_tracker().enqueue('audit', payload)
+		except Exception as e:
+			# Never fail an application because logging failed
+			logger.error('Lost 1 audit log: %s', describe_failed_upload(e))
+
+
+def _after_fork():
+	# Two processes sharing a connection could receive each other's answers
+	AmbyteClient._instance = None
+
+
+if sys.platform != 'win32':
+	os.register_at_fork(after_in_child=_after_fork)
 
 
 # Helper for external usage

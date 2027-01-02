@@ -48,7 +48,7 @@ def test_trace_lifecycle_success(mock_tracker):
 	end_call = mock_tracker.enqueue.call_args_list[1]
 	assert end_call[0][0] == 'lineage_run'
 	assert end_call[0][1]['success'] is True
-	assert 'end_at' in end_call[0][1]
+	assert 'ended_at' in end_call[0][1]
 
 	# Edge Event
 	edge_call = mock_tracker.enqueue.call_args_list[2]

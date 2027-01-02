@@ -25,6 +25,7 @@ def fetch_sales_data():
 - If a policy denies access, `guard` raises `AmbyteAccessDenied`.
 - If the API key is missing or rejected, it raises `AmbyteRequestRejected`. To develop without a server, set `AMBYTE_MODE=OFF`.
 - If the Control Plane is down, access is allowed and a warning is logged. Set `AMBYTE_FAIL_OPEN=false` to block instead.
+- Audit logs and lineage that can't be sent are kept in `~/.ambyte/unsent` and sent later, even if your program has stopped in the meantime. In containers, set `AMBYTE_UNSENT_EVENTS_PATH` to a folder on a volume. If several applications share a machine, give each its own `AMBYTE_SERVICE_NAME`.
 
 ## Optional Extras
 

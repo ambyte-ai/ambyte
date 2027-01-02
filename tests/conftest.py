@@ -12,6 +12,8 @@ _TEST_ENV_VARS = {
 	'AMBYTE_API_KEY': 'sk_test_mock_key',
 	# The policy watcher would contact an actual local server from a background thread
 	'AMBYTE_POLICY_POLL_INTERVAL': '0',
+	# Tests must not leave audit logs in the home directory, where the next program would send them
+	'AMBYTE_UNSENT_EVENTS_MAX_MB': '0',
 	'AMBYTE_DATABRICKS_CONTROL_PLANE_URL': 'http://mock-api.ambyte.local',
 	'AMBYTE_DATABRICKS_LOCAL_MODE': 'false',
 	'AMBYTE_DATABRICKS_GOVERNANCE_CATALOG': 'main',

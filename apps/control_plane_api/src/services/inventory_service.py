@@ -10,6 +10,13 @@ from src.core.cache import cache
 from src.db.models.inventory import Resource as ResourceModel
 from src.services.policy_service import PolicyService
 
+# What decisions depend on. All but the tags also affect the data that is derived from a resource.
+POLICY_ATTRIBUTES = ('tags', 'risk_level', 'sensitivity', 'ai_training_allowed')
+
+
+def _policy_attributes(attributes: dict | None) -> dict:
+	return {key: value for key in POLICY_ATTRIBUTES if (value := (attributes or {}).get(key)) not in (None, {})}
+
 
 class InventoryService:
 	"""
@@ -42,14 +49,14 @@ class InventoryService:
 			)
 			urns.append(res.urn)
 
-		# Policies are matched by URN and tags. Connectors mostly re-send what we already have, which changes neither.
+		# Connectors mostly re-send what we already have, which doesn't change any decision
 		known = await db.execute(
 			select(ResourceModel.urn, ResourceModel.attributes).where(
 				ResourceModel.project_id == project_id, ResourceModel.urn.in_(urns)
 			)
 		)
-		known_tags = {urn: (attributes or {}).get('tags') or {} for urn, attributes in known.all()}
-		policies_affected = any(known_tags.get(res.urn) != (res.attributes.get('tags') or {}) for res in resources)
+		before = {urn: _policy_attributes(attributes) for urn, attributes in known.all()}
+		decisions_affected = any(before.get(res.urn) != _policy_attributes(res.attributes) for res in resources)
 
 		# 2. Construct Upsert Statement
 		stmt = insert(ResourceModel).values(values)
@@ -69,7 +76,7 @@ class InventoryService:
 		for urn in urns:
 			await cache.delete_pattern(f'decision:{project_id}:{urn}')
 
-		if policies_affected:
+		if decisions_affected:
 			await PolicyService.mark_changed(project_id)
 
 		# 4. Fetch and return refreshed objects

@@ -3,7 +3,7 @@ from typing import Annotated
 from uuid import UUID
 
 from ambyte_schemas.models.audit import AuditProof
-from fastapi import APIRouter, Depends, Path, status
+from fastapi import APIRouter, Depends, HTTPException, Path, status
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 from src.api.deps import VerifyScope, get_current_project
@@ -63,6 +63,12 @@ async def ingest_audit_logs(
 	"""
 	# Write to Redis Stream (sub-millisecond)
 	count = await AuditService.log_batch_to_buffer(project.id, payload.logs)
+	if count < len(payload.logs):
+		# The client deletes its copy if we accept the logs
+		raise HTTPException(
+			status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+			detail='The audit logs could not be stored. Please send them again.',
+		)
 
 	return {
 		'ingested': count,

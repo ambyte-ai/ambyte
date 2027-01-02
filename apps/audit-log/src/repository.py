@@ -3,6 +3,7 @@ from uuid import UUID
 
 from ambyte_schemas.models.audit import AuditLogEntry, Decision
 from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.exc import DataError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 from src.config import settings
 
@@ -78,6 +79,14 @@ class AuditRepository:
 
 			logger.info(f'Flushed {len(entries)} logs to Postgres.')
 			return len(entries)
+
+		except (DataError, IntegrityError) as e:
+			# One of the rows is invalid, e.g. because its project was deleted. It must not block the others.
+			if len(entries) == 1:
+				logger.error(f'Dropping audit log {entries[0]["id"]}, which the database refuses: {e.orig}')
+				return 0
+			middle = len(entries) // 2
+			return await self.insert_batch(entries[:middle]) + await self.insert_batch(entries[middle:])
 
 		except Exception as e:
 			# Critical failure: If DB is down, the caller must handle retry/crash.

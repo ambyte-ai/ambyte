@@ -53,12 +53,6 @@ async def report_lineage_event(
 	Fails if the referenced `external_run_id` does not exist yet.
 	"""
 	count = await LineageService.create_events(db, project.id, payload)
-
-	if count == 0 and (payload.inputs or payload.outputs):
-		# for high-throughput ingestion, we often prefer 200 OK + log warning
-		# to avoid crashing the client. We'll stick to 200 OK with count 0 here.
-		pass
-
 	return {'edges_created': count}
 
 

@@ -3,6 +3,7 @@ import pytest
 from ambyte.client import AmbyteClient, get_client
 from ambyte.config import reset_config
 from ambyte.exceptions import AmbyteConnectionError
+from ambyte.tracking.manager import TrackingManager
 
 
 @pytest.fixture(autouse=True)
@@ -10,8 +11,10 @@ def clean_state():
 	reset_config()
 	# Also reset the Client singleton
 	AmbyteClient._instance = None
+	TrackingManager._instance = None
 	yield
 	AmbyteClient._instance = None
+	TrackingManager._instance = None
 
 
 # =============================================================================
@@ -367,7 +370,7 @@ def test_log_access_sync_fallback(monkeypatch):
 		received_payload = request.read()
 		return httpx.Response(200)
 
-	client = AmbyteClient()
+	client = AmbyteClient.get_instance()
 	client._client = httpx.Client(transport=httpx.MockTransport(handler), base_url='http://test')
 
 	client.log_access('urn:data', 'write', True, actor_id='user_1')
@@ -390,7 +393,7 @@ def test_log_access_sync_error_silent(monkeypatch):
 	def handler(request):
 		raise httpx.ConnectError('Connection refused')
 
-	client = AmbyteClient()
+	client = AmbyteClient.get_instance()
 	client._client = httpx.Client(transport=httpx.MockTransport(handler), base_url='http://test')
 
 	# Should not raise
@@ -433,7 +436,7 @@ def test_log_access_deny_decision(monkeypatch):
 		received_payload = request.read()
 		return httpx.Response(200)
 
-	client = AmbyteClient()
+	client = AmbyteClient.get_instance()
 	client._client = httpx.Client(transport=httpx.MockTransport(handler), base_url='http://test')
 
 	client.log_access('urn:data', 'delete', False)
@@ -456,7 +459,7 @@ def test_log_access_anonymous_actor(monkeypatch):
 		received_payload = request.read()
 		return httpx.Response(200)
 
-	client = AmbyteClient()
+	client = AmbyteClient.get_instance()
 	client._client = httpx.Client(transport=httpx.MockTransport(handler), base_url='http://test')
 
 	client.log_access('urn:data', 'read', True)
